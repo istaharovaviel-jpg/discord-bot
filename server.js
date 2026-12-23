@@ -10,6 +10,7 @@ const {
   registerCommands: registerLegacyCommands,
   redeem,
   setAiKey,
+  draftCustomCommand,
   setCustomCommands,
   commands,
 } = require('./bot');
@@ -422,6 +423,72 @@ app.post('/api/ai-key', requireAuth, (req, res) => {
   if (key.length < 20 || /\s/.test(key)) return res.status(400).json({ error: 'זה לא נראה כמו מפתח Gemini.' });
   setAiKey(key);
   res.json({ ok: true });
+});
+
+function normalizeAIDraft(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const allowedActions = ['reply', 'buttons', 'verify'];
+  const name = typeof value.name === 'string' ? value.name.trim().toLowerCase() : '';
+  const action = allowedActions.includes(value.action) ? value.action : null;
+  if (!action) return null;
+  if (Array.isArray(value.buttons) && value.buttons.some(button => !['reply', 'public', 'verify'].includes(button?.action))) return null;
+  if (Array.isArray(value.buttons) && value.buttons.length > 5) return null;
+  const buttons = Array.isArray(value.buttons) ? value.buttons.slice(0, 5).map(button => {
+    const buttonAction = button.action;
+    const roleId = typeof button?.roleId === 'string' && /^\d{17,20}$/.test(button.roleId) ? button.roleId : '';
+    return {
+      label: typeof button?.label === 'string' ? button.label.slice(0, 80) : '',
+      action: buttonAction,
+      response: typeof button?.response === 'string' ? button.response.slice(0, 1900) : '',
+      roleId,
+    };
+  }) : [];
+  return {
+    name: /^[a-z0-9_\u05D0-\u05EA-]{1,32}$/.test(name) ? name : '',
+    description: typeof value.description === 'string' ? value.description.slice(0, 1000) : '',
+    action,
+    response: typeof value.response === 'string' ? value.response.slice(0, action === 'buttons' ? 4000 : 1900) : '',
+    title: typeof value.title === 'string' ? value.title.slice(0, 256) : '',
+    buttons,
+  };
+}
+const commandAssistLastRequest = new Map();
+const sensitiveCommandPattern = /(?:\b(?:otp|2fa|one[- ]time(?: password| code)?|verification code|pass(?:word|code))\b|קוד(?:י)?(?:\s+(?:אימות|חד[- ]?פעמי|שנשלח(?:ו)?\s+בפרטי))|(?:הזן|תזין|הקלד|שלח|מסור|enter|type|send|submit).{0,35}(?:קוד|code|otp|סיסמה|password)|(?:קוד|code|otp|סיסמה|password).{0,35}(?:הזן|תזין|הקלד|שלח|מסור|enter|type|send|submit)|\b(?:mass|bulk)\b.{0,20}\b(?:spam|sms|messages?)\b|\bspam(?:mer|ming)\s+(?:panel|button|tool)|(?:ספאם|ספאמר).{0,30}(?:שלח|הודעות|מספר)|מספרי טלפון)/iu;
+app.post('/api/custom-command-assist', requireAuth, async (req, res) => {
+  const prompt = typeof req.body.prompt === 'string' ? req.body.prompt.trim() : '';
+  if (!prompt || prompt.length > 2000) return res.status(400).json({ error: 'תיאור הבקשה חייב להכיל 1–2,000 תווים.' });
+  const now = Date.now();
+  const usage = commandAssistLastRequest.get(req.ip) || { last: 0, start: now, count: 0 };
+  if (now - usage.last < 2000) return res.status(429).json({ error: 'חכו שתי שניות לפני בקשה נוספת ל-Astra AI.' });
+  if (now - usage.start > 60 * 60 * 1000) Object.assign(usage, { start: now, count: 0 });
+  if (usage.count >= 30) return res.status(429).json({ error: 'הגעתם למכסת Astra AI לשעה. נסו שוב מאוחר יותר.' });
+  usage.last = now;
+  usage.count++;
+  commandAssistLastRequest.set(req.ip, usage);
+  if (commandAssistLastRequest.size > 500) {
+    for (const [ip, entry] of commandAssistLastRequest) {
+      if (now - entry.last > 60 * 60 * 1000) commandAssistLastRequest.delete(ip);
+    }
+  }
+  if (sensitiveCommandPattern.test(prompt)) {
+    return res.status(400).json({ error: 'Astra AI לא יוצר איסוף של קודי אבטחה או פעולות ספאם. אפשר ליצור אימות תפקיד בטוח.' });
+  }
+  const currentDraft = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : null;
+  if (JSON.stringify(currentDraft).length > 12000) return res.status(400).json({ error: 'הטיוטה שנשלחה גדולה מדי.' });
+  try {
+    const result = await draftCustomCommand(prompt, currentDraft);
+    if (!result || typeof result.reply !== 'string') throw new Error('תגובת Astra AI לא תקינה.');
+    if (result.draft && sensitiveCommandPattern.test(JSON.stringify(result.draft))) {
+      return res.status(400).json({ error: 'Astra AI לא יוצר איסוף של קודי אבטחה או פעולות ספאם. אפשר ליצור אימות תפקיד בטוח.' });
+    }
+    res.json({
+      reply: result.reply.slice(0, 1500),
+      draft: normalizeAIDraft(result.draft),
+    });
+  } catch (e) {
+    console.error('Astra AI command builder failed:', e.message);
+    res.status(502).json({ error: 'Astra AI לא הצליח להכין טיוטה. בדקו שמפתח Gemini תקין ונסו שוב.' });
+  }
 });
 
 app.get('/health', (req, res) => res.json({ ok: true }));

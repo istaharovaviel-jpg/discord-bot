@@ -17,6 +17,8 @@
     #msg{min-height:24px;color:#f5c542}
     h2{font-size:18px;margin:0 0 8px}.hint{color:#aaa;font-size:14px;line-height:1.5}
     .command-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #3a3d45;padding-top:10px;margin-top:10px}
+    .ai-command-chat{max-height:250px;overflow:auto;background:#17181c;border-radius:10px;padding:10px;margin:10px 0}
+    .ai-command-message{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
     .command-text{overflow-wrap:anywhere}.command-delete{width:auto;min-width:76px;background:#3a3d45}
     .custom-button-config{border-top:1px solid #3a3d45;margin-top:8px;padding-top:8px}
     .custom-button-remove{background:#3a3d45}
@@ -53,7 +55,12 @@
       <section id="customCommands" class="custom-modal">
         <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
         <h2>יצירת פקודה</h2>
-        <p class="hint">בחרו שם, תיאור ומה יקרה כשמפעילים את הפקודה: שליחת הודעה/תמונה, הודעה עם כפתורים או אימות תפקיד.</p>
+        <p class="hint">תארו ל-Astra AI מה הפקודה צריכה לעשות. הוא יכין טיוטה בפעולות הנתמכות; בדקו אותה ואשרו לפני הוספה לבוט.</p>
+        <p class="hint">לשימוש ב-Astra AI יש לשמור מפתח Gemini באזור „הגדרת AI” בפאנל.</p>
+        <div id="aiCommandChat" class="ai-command-chat" role="log" aria-live="polite"></div>
+        <textarea id="aiCommandPrompt" maxlength="2000" placeholder="למשל: צור פקודת מידע עם כרטיס, תמונה ושני כפתורים: אחד שולח פרטים בפרטי והשני מפרסם קישור בצ׳אט"></textarea>
+        <button id="askAstraButton" class="secondary" onclick="askAstraAI()">שליחה ל-Astra AI</button>
+        <h3>טיוטה לבדיקה ולאישור</h3>
         <input id="commandName" maxlength="32" placeholder="שם הפקודה, למשל: ברכה או welcome" autocomplete="off">
         <textarea id="commandDescription" maxlength="1000" placeholder="תיאור הפקודה (1–1,000 תווים)"></textarea>
         <p class="hint">הערה: Discord מציגה תיאור של עד 100 תווים; התיאור המלא נשמר בפאנל.</p>
@@ -77,7 +84,7 @@
         <input id="commandImage" type="file" accept="image/png,image/jpeg,image/gif,image/webp">
         <p class="hint">לכל כפתור קובעים כיתוב ופעולה: תשובה פרטית, פרסום בצ׳אט או אימות שמעניק תפקיד. אפשר להוסיף עד 5 כפתורים.</p>
         <p class="hint">בפקודת אימות, בוחרים את התפקיד בעת הפעלת הפקודה. אפשר לצרף תמונה גם להודעת האימות או לכרטיס הכפתורים.</p>
-        <button onclick="createCommand()">יצירת פקודה</button>
+        <button onclick="createCommand()">אישור והוספת הפקודה</button>
         <div id="commandList" aria-live="polite"></div>
       </section>
       <section>
@@ -94,7 +101,7 @@
     function openCustomCommand(){
       $('customCommands').classList.add('open');
       $('customCommands').scrollIntoView({behavior:'smooth',block:'start'});
-      setTimeout(()=>{$('commandName').focus()},300);
+      setTimeout(()=>{$('aiCommandPrompt').focus()},300);
     }
     function closeCustomCommand(){
       $('customCommands').classList.remove('open');
@@ -123,6 +130,67 @@
       action.onchange=()=>{responseWrap.hidden=action.value==='verify';roleWrap.hidden=action.value!=='verify'};
       const remove=document.createElement('button');remove.type='button';remove.className='custom-button-remove';remove.textContent='הסרת כפתור';remove.onclick=()=>item.remove();
       item.append(label,action,responseWrap,roleWrap,remove);list.append(item);
+    }
+    function addAIMessage(role,text){
+      const message=document.createElement('p');message.className='ai-command-message';
+      message.textContent=`${role==='user'?'אתה':'Astra AI'}: ${text}`;
+      $('aiCommandChat').append(message);
+      $('aiCommandChat').scrollTop=$('aiCommandChat').scrollHeight;
+    }
+    function currentCommandDraft(){
+      const action=val('commandAction');
+      return {
+        name:val('commandName'),
+        description:val('commandDescription'),
+        action,
+        response:action==='buttons'?val('commandPanelText'):val('commandResponse'),
+        title:val('commandTitle'),
+        imageAttached:Boolean($('commandImage').files.length),
+        buttons:[...$('customButtonList').children].map(item=>({
+          label:item.querySelector('.custom-button-label').value,
+          action:item.querySelector('.custom-button-action').value,
+          response:item.querySelector('.custom-button-response').value,
+          roleId:item.querySelector('.custom-button-role').value,
+        })),
+      };
+    }
+    function applyCommandDraft(draft){
+      $('commandName').value=draft.name||'';
+      $('commandDescription').value=draft.description||'';
+      $('commandAction').value=draft.action||'buttons';
+      $('commandResponse').value=draft.action==='reply'?draft.response||'':'';
+      $('commandPanelText').value=draft.action==='buttons'?draft.response||'':'';
+      $('commandTitle').value=draft.title||'';
+      $('customButtonList').replaceChildren();
+      const buttons=draft.action==='buttons'&&draft.buttons?.length?draft.buttons:[];
+      for(const button of buttons){
+        addCustomButton();
+        const item=$('customButtonList').lastElementChild;
+        item.querySelector('.custom-button-label').value=button.label||'';
+        item.querySelector('.custom-button-action').value=button.action||'reply';
+        item.querySelector('.custom-button-response').value=button.response||'';
+        item.querySelector('.custom-button-role').value=button.roleId||'';
+        item.querySelector('.custom-button-action').onchange();
+      }
+      if(!buttons.length)addCustomButton();
+      updateCustomActionFields();
+    }
+    async function askAstraAI(){
+      const prompt=val('aiCommandPrompt').trim();
+      if(!prompt)return;
+      addAIMessage('user',prompt);
+      $('aiCommandPrompt').value='';
+      $('askAstraButton').disabled=true;
+      $('msg').textContent='Astra AI מכין טיוטה...';
+      try{
+        const result=await api('custom-command-assist',{prompt,draft:currentCommandDraft()});
+        addAIMessage('assistant',result.reply);
+        if(result.draft){
+          applyCommandDraft(result.draft);
+          $('msg').textContent='הטיוטה מוכנה. בדוק אותה ולחץ על יצירת פקודה כדי להוסיף לבוט.';
+        }else $('msg').textContent='Astra AI לא הכין פקודה. אפשר לנסח בקשה אחרת.';
+      }catch(e){addAIMessage('assistant',e.message);$('msg').textContent=e.message}
+      finally{$('askAstraButton').disabled=false}
     }
     async function api(path,body,method='POST'){
       const options=body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:method==='GET'?{}:{method};
