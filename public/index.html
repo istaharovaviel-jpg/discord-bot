@@ -11,8 +11,8 @@
     main{max-width:460px;margin:auto;padding:20px}
     h1{font-size:22px;margin:12px 0 18px}
     section{background:#23252b;border:1px solid #34363d;border-radius:14px;padding:16px;margin:12px 0}
-    input,select,button{width:100%;min-height:48px;border-radius:10px;border:1px solid #484b55;padding:12px;font:inherit}
-    input,select{background:#17181c;color:#fff;margin:8px 0}button{border:0;margin-top:8px;background:#5865f2;color:#fff;font-weight:700}
+    input,textarea,button{width:100%;min-height:48px;border-radius:10px;border:1px solid #484b55;padding:12px;font:inherit}
+    input,textarea{background:#17181c;color:#fff;margin:8px 0}textarea{min-height:90px;resize:vertical}button{border:0;margin-top:8px;background:#5865f2;color:#fff;font-weight:700}
     .stop{background:#ed4245}.secondary{background:#3a3d45}.status{display:flex;justify-content:space-between;gap:8px}
     #msg{min-height:24px;color:#f5c542}
     h2{font-size:18px;margin:0 0 8px}.hint{color:#aaa;font-size:14px;line-height:1.5}
@@ -41,13 +41,9 @@
       </section>
       <section id="customCommands">
         <h2>יצירת פקודה</h2>
-        <p class="hint">בחר שם ותיאור, ואז בחר פעולה נתמכת. פקודות חדשות מסתנכרנות עם Discord.</p>
+        <p class="hint">כתוב שם ותאר במילים שלך מה הפקודה תעשה. כרגע נתמכות הוראות לאימות תפקיד או לשליחת הודעה.</p>
         <input id="commandName" maxlength="32" placeholder="שם הפקודה, למשל: אימות-חדש">
-        <input id="commandDescription" maxlength="100" placeholder="מה הפקודה עושה">
-        <select id="commandAction" aria-label="פעולת הפקודה">
-          <option value="reply">שליחת הודעה שהמשתמש כותב בהפעלת הפקודה</option>
-          <option value="verify">כפתור אימות שמעניק תפקיד שנבחר</option>
-        </select>
+        <textarea id="commandInstruction" maxlength="100" placeholder="למשל: כשמשתמש לוחץ על כפתור אימות, תן לו את התפקיד שנבחר"></textarea>
         <button onclick="createCommand()">יצירת פקודה</button>
         <div id="commandList" aria-live="polite"></div>
       </section>
@@ -85,10 +81,9 @@
       try{
         await api('custom-commands',{
           name:val('commandName'),
-          description:val('commandDescription'),
-          action:val('commandAction'),
+          instruction:val('commandInstruction'),
         });
-        $('commandName').value='';$('commandDescription').value='';
+        $('commandName').value='';$('commandInstruction').value='';
         $('msg').textContent='הפקודה נשמרה. ייתכן ש-Discord יציג אותה אחרי זמן קצר.';
         await loadCustomCommands();
       }catch(e){$('msg').textContent=e.message}

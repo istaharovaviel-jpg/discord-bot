@@ -345,17 +345,20 @@ app.get('/api/custom-commands', requireAuth, (req, res) => {
 app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
   if (!client?.isReady()) throw new Error('הבוט צריך להיות מחובר');
   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
-  const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
-  const actionType = req.body.action;
+  const instruction = typeof req.body.instruction === 'string' ? req.body.instruction.trim() : '';
   if (!/^[\p{Ll}\p{N}_-]{1,32}$/u.test(name)) {
     throw new Error('שם הפקודה חייב להכיל עד 32 אותיות קטנות, מספרים, מקף או קו תחתון.');
   }
-  if (!description || description.length > 100) {
-    throw new Error('התיאור חייב להכיל בין תו אחד ל-100 תווים.');
+  if (!instruction || instruction.length > 100) {
+    throw new Error('תיאור הפעולה חייב להכיל בין תו אחד ל-100 תווים.');
   }
-  if (!['reply', 'verify'].includes(actionType)) {
-    throw new Error('בחר פעולה נתמכת.');
+  const isVerification = /אימות|verify/i.test(instruction) && /תפקיד|רול|role/i.test(instruction);
+  const isMessage = /הודעה|טקסט|message|reply/i.test(instruction);
+  if (!isVerification && !isMessage) {
+    throw new Error('כרגע אפשר ליצור פעולת אימות תפקיד או שליחת הודעה. תאר אחת מהן במילים שלך.');
   }
+  const actionType = isVerification ? 'verify' : 'reply';
+  const description = instruction;
   if (builtInCommandNames.has(name)) throw new Error('השם כבר שמור לפקודה מובנית.');
 
   const existing = await client.application.commands.fetch();
