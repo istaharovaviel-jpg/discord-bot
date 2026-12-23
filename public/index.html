@@ -28,6 +28,11 @@
   <main>
     <h1>🤖 פאנל הבוט</h1>
     <p id="msg" role="status"></p>
+    <section id="networkError" class="network-error" hidden>
+      <b>מתחבר לשרת...</b>
+      <p class="hint">השירות עשוי להתעורר. מתבצעים ניסיונות חיבור חוזרים באופן אוטומטי.</p>
+      <button class="secondary" onclick="refresh()">נסה להתחבר עכשיו</button>
+    </section>
     <section id="login" hidden>
       <input id="password" type="password" placeholder="סיסמת הפאנל" autocomplete="current-password">
       <button onclick="login()">כניסה</button>
@@ -42,10 +47,6 @@
         <button class="secondary" onclick="openCustomCommand()">פקודה אישית</button>
         <button class="secondary" onclick="act('forget-token',{},'הטוקן נמחק')">מחיקת הטוקן השמור</button>
         <button class="secondary" onclick="logout()">יציאה</button>
-      </section>
-      <section id="networkError" class="network-error" hidden>
-        אין חיבור לשרת כרגע. הכפתור ינסה להתחבר שוב.
-        <button class="secondary" onclick="refresh()">נסה להתחבר שוב</button>
       </section>
       <section id="customCommands" class="custom-modal">
         <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
@@ -67,6 +68,7 @@
   </main>
   <script>
     const $=id=>document.getElementById(id),val=id=>$(id).value;
+    let refreshing=false,retryTimer=null,retryDelay=1500;
     function openCustomCommand(){
       $('customCommands').classList.add('open');
       $('customCommands').scrollIntoView({behavior:'smooth',block:'start'});
@@ -78,8 +80,9 @@
     async function api(path,body,method='POST'){
       const options=body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:method==='GET'?{}:{method};
       const r=await fetch('/api/'+path,options);
-      const d=await r.json();
-      if(!r.ok)throw new Error(d.error||'שגיאת שרת');
+      let d;
+      try{d=await r.json()}catch{throw new Error('תגובת שרת לא תקינה')}
+      if(!r.ok)throw new Error(d.error||`שגיאת שרת (${r.status})`);
       return d;
     }
     async function loadCustomCommands(){
@@ -122,21 +125,36 @@
       }catch(e){$('msg').textContent=e.message}
     }
     async function refresh(){
+      if(refreshing)return;
+      refreshing=true;
+      clearTimeout(retryTimer);
       try{
-        const s=await api('status');
+        const s=await api('status',undefined,'GET');
         $('networkError').hidden=true;
+        retryDelay=1500;
         $('login').hidden=true;$('panel').hidden=false;
         $('status').textContent=({online:'🟢 מחובר',connecting:'🟡 מתחבר',offline:'⚪ כבוי'})[s.status]+(s.tag?' · '+s.tag:'');
         $('guilds').textContent=s.guilds?`${s.guilds} שרתים`:'';
         if(s.error)$('msg').textContent=s.error;
         if(s.status==='online'&&!$('customCommands').dataset.loaded){$('customCommands').dataset.loaded='true';loadCustomCommands()}
       }catch(e){
-        if(e.message==='יש להתחבר'){$('login').hidden=false;$('panel').hidden=true}
+        if(e.message==='יש להתחבר'){
+          $('networkError').hidden=true;
+          $('login').hidden=false;$('panel').hidden=true;
+          retryDelay=1500;
+        }
         else {
           $('networkError').hidden=false;
-          $('msg').textContent='אין חיבור לשרת';
+          $('msg').textContent='';
+          retryTimer=setTimeout(refresh,retryDelay);
+          retryDelay=Math.min(retryDelay*2,15000);
         }
-      }
+      }finally{refreshing=false}
+    }
+    function reconnect(){
+      if(retryTimer)clearTimeout(retryTimer);
+      retryDelay=1500;
+      refresh();
     }
     async function act(path,body={},ok=''){
       $('msg').textContent='רגע...';
@@ -152,7 +170,9 @@
       catch(e){$('msg').textContent=e.message}
     }
     async function logout(){await api('logout');refresh()}
-    refresh();setInterval(refresh,5000);
+    window.addEventListener('online',reconnect);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconnect()});
+    refresh();
   </script>
 </body>
 </html>
