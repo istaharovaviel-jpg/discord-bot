@@ -290,6 +290,22 @@ const queues = new Map(); // עונים לפי הסדר
 const aiKey = () => process.env.GEMINI_API_KEY || data.geminiKey;
 function setAiKey(key) { data.geminiKey = key; save(); }
 
+async function availableAIModels(key, preferred = []) {
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}&pageSize=100`);
+    if (!response.ok) return preferred;
+    const result = await response.json();
+    const usable = (result.models || [])
+      .filter((model) => (model.supportedGenerationMethods || []).includes('generateContent'))
+      .map((model) => model.name.replace(/^models\//, ''))
+      .filter((name) => name.includes('flash'));
+    return [...new Set([...preferred, ...usable])];
+  } catch (error) {
+    console.error('Could not list Gemini models:', error.message);
+    return preferred;
+  }
+}
+
 async function draftCustomCommand(prompt, currentDraft) {
   const key = aiKey();
   if (!key) throw new Error('צריך לשמור מפתח Gemini בפאנל כדי להשתמש ב-Astra AI.');
@@ -306,7 +322,7 @@ async function draftCustomCommand(prompt, currentDraft) {
   ].join('\n');
   const contents = JSON.stringify({ request: prompt, currentDraft });
   let failure;
-  for (const model of [process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 'gemini-3.6-flash']) {
+  for (const model of await availableAIModels(key, ['gemini-2.5-flash', 'gemini-2.0-flash'])) {
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), 30000);
     try {
@@ -355,7 +371,13 @@ async function askAI(messages, userId, onText = () => {}) {
   const profile = data.profiles[userId];
   const system = SYSTEM + (profile ? `\nפרטי המחשב שהפונה מסר (מידע בלבד): ${profile}` : '');
   const contents = messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-  const models = [...new Set([process.env.GEMINI_MODEL || 'gemini-2.5-flash', 'gemini-2.5-flash-lite'])];
+  const configuredModel = process.env.GEMINI_MODEL?.trim();
+  const models = await availableAIModels(aiKey(), [
+    ...(configuredModel ? [configuredModel] : []),
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
+  ]);
   let failure;
   for (const model of models) {
     const abort = new AbortController();
@@ -425,7 +447,16 @@ function live(first, edit, more) {
   let last = 0;
   const show = async (content) => {
     const part = { content, allowedMentions: quiet };
-    if (sent) await edit(sent, part); else sent = await first(part);
+    try {
+      if (sent) await edit(sent, part);
+      else sent = await first(part);
+      return true;
+    } catch (error) {
+      if (!/Unknown interaction|already acknowledged/i.test(error.message)) {
+        console.error('Discord reply update failed:', error.message);
+      }
+      return false;
+    }
   };
   return {
     async update(text) {
@@ -436,7 +467,16 @@ function live(first, edit, more) {
     async finish(text) {
       const [head, ...rest] = split(text);
       await show(head);
-      for (const content of rest) await more({ content, allowedMentions: quiet });
+      for (const content of rest) {
+        try {
+          await more({ content, allowedMentions: quiet });
+        } catch (error) {
+          if (!/Unknown interaction|already acknowledged/i.test(error.message)) {
+            console.error('Could not send follow-up:', error.message);
+          }
+          break;
+        }
+      }
     },
     fail: (content) => show(content).catch(() => {}),
   };
