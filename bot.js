@@ -13,7 +13,7 @@ const DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const FILE = path.join(DIR, 'bot-data.json');
 
 const START_CODE = '567612'; // קוד ההטבה ההתחלתי
-let data = { welcome: {}, autoRole: {}, ticketLog: {}, ai: {}, closed: {}, feedbackLog: {}, verifyRole: {}, verifyLog: {}, profiles: {}, ticketCount: 0, redeemCode: START_CODE, codeChannel: null, geminiKey: null };
+let data = { welcome: {}, autoRole: {}, ticketLog: {}, ai: {}, closed: {}, feedbackLog: {}, verifyRole: {}, verifyLog: {}, profiles: {}, spamGuard: {}, botGuard: {}, astraGuard: {}, ticketCount: 0, redeemCode: START_CODE, codeChannel: null, geminiKey: null };
 let customCommands = new Map();
 const customButtonCooldowns = new Map();
 try {
@@ -62,6 +62,9 @@ const commands = [
     { type: 3, name: 'כותרת', description: 'כותרת ההכרזה', required: true, max_length: 200 },
     { type: 3, name: 'תוכן', description: 'תוכן (\\n לשורה חדשה)', required: true, max_length: 2000 },
   ]),
+  cmd('הבטחה', 'הפעלת או כיבוי הגנת הצפה בחדר הזה', P.ManageGuild),
+  cmd('הבטחה-שניה', 'הרחקת בוטים אחרים שמפרסמים בחדר הזה', P.Administrator),
+  cmd('אסטרהבק', 'הפעלת או כיבוי הגנה מקומית מפני העלבת ASTRA בחדר הזה', P.ManageGuild),
 ];
 
 // רושם את הפקודות בכל השרתים של הבוט (מופיעות מיד)
@@ -448,10 +451,229 @@ async function answer(message) {
   }
 }
 
+const spamSequences = new Map();
+const astraWarnings = new Map();
+const SPAM_WINDOW = 10_000;
+const ASTRA_WARNING_WINDOW = 10 * 60_000;
+
+const insultWords = new Set([
+  'ass', 'asshole', 'bastard', 'bitch', 'crap', 'dick', 'dumb', 'fuck', 'fucking',
+  'idiot', 'moron', 'loser', 'shit', 'stupid', 'sucks', 'trash',
+  'אידיוט', 'אדיוט', 'מטומטם', 'מטומטמת', 'טיפש', 'טיפשה', 'דפוק', 'דפוקה',
+  'מניאק', 'מנייק', 'חרא', 'זבל', 'סתום', 'סתומה',
+]);
+const insultPhrases = ['son of a bitch', 'piece of shit', 'בן זונה', 'בת זונה'];
+const astraNames = new Set(['astra', 'astratweaks', 'אסטרה', 'אסטרטוויקס']);
+const insultConnectors = new Set([
+  'a', 'an', 'are', 'is', 'my', 'the', 'to', 'you', 'your', 'youre', 'זה', 'הוא',
+  'היא', 'אתה', 'את', 'של', 'ממש', 'כל', 'כך',
+]);
+
+function withinOneEdit(a, b) {
+  const left = Array.from(a);
+  const right = Array.from(b);
+  if (Math.abs(left.length - right.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++edits > 1) return false;
+    if (left.length > right.length) i++;
+    else if (right.length > left.length) j++;
+    else {
+      i++;
+      j++;
+    }
+  }
+  return edits + Number(i < left.length || j < right.length) <= 1;
+}
+
+function isInsultWord(word) {
+  if (insultWords.has(word)) return true;
+  return Array.from(insultWords).some(candidate =>
+    Array.from(candidate).length >= 5 && withinOneEdit(word, candidate));
+}
+
+function isAstraName(word) {
+  return astraNames.has(word) ||
+    (Array.from(word).length >= 4 && Array.from(astraNames).some(name => withinOneEdit(word, name)));
+}
+
+function insultSpanAt(words, start) {
+  for (const phrase of insultPhrases) {
+    const parts = phrase.split(' ');
+    if (parts.every((part, index) => words[start + index] === part)) return parts.length;
+  }
+  return isInsultWord(words[start]) ? 1 : 0;
+}
+
+function insultTargetsName(words, nameIndex) {
+  for (let start = Math.max(0, nameIndex - 5); start < Math.min(words.length, nameIndex + 6); start++) {
+    const span = insultSpanAt(words, start);
+    if (!span) continue;
+    const end = start + span - 1;
+    if (start > nameIndex) {
+      const gap = words.slice(nameIndex + 1, start);
+      if (gap.length <= 3 && gap.every(word => insultConnectors.has(word))) return true;
+    } else if (end < nameIndex) {
+      const gap = words.slice(end + 1, nameIndex);
+      if (gap.length <= 3 && gap.every(word => insultConnectors.has(word))) return true;
+    }
+  }
+  return false;
+}
+
+function normalizeModerationText(text) {
+  return text.toLowerCase().normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[013457@$]/g, ch => ({ 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', '$': 's' })[ch])
+    .replace(/(?<=[\p{L}\p{N}])[.*_~-](?=[\p{L}\p{N}])/gu, '')
+    .replace(/(.)\1{1,}/gu, '$1$1')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function isInsultingAstra(text) {
+  const normalized = normalizeModerationText(text);
+  const words = normalized.split(/\s+/).filter(Boolean);
+  for (let index = 0; index < words.length; index++) {
+    if (!isAstraName(words[index])) continue;
+    if (insultTargetsName(words, index)) return true;
+  }
+  return false;
+}
+
+function isModerator(member) {
+  return member?.permissions?.has(P.ManageGuild) ||
+    member?.permissions?.has(P.ManageMessages) ||
+    member?.permissions?.has(P.ModerateMembers);
+}
+
+async function applyTimeout(member, reason) {
+  const botMember = await member.guild.members.fetchMe();
+  if (!botMember.permissions.has(P.ModerateMembers) || !member.moderatable) {
+    throw new Error('חסרה הרשאת Moderate Members או שהמשתמש מעל תפקיד הבוט.');
+  }
+  await member.timeout(60_000, reason);
+}
+
+async function notifyTimeout(message, reason) {
+  try {
+    await message.author.send(`קיבלת טיים אאוט למשך 60 שניות בשרת **${message.guild.name}**.\nסיבה: ${reason}`);
+  } catch (error) {
+    console.error('Could not DM timeout reason:', error.message);
+  }
+}
+
+async function enforceBotGuard(message) {
+  if (data.botGuard[message.guildId] !== message.channelId || message.author.id === message.client.user.id) return;
+  const member = message.member;
+  if (!member) return;
+  const reason = 'בוט שאינו ASTRA פרסם הודעה בחדר המוגן.';
+  if (member.moderatable) {
+    try {
+      await member.timeout(60_000, reason);
+    } catch (error) {
+      console.error(`Could not timeout bot ${member.id}; continuing with kick:`, error.message);
+    }
+  } else {
+    console.error(`Could not timeout bot ${member.id}; continuing with kick: member is not moderatable.`);
+  }
+  if (!member.kickable) {
+    console.error(`Could not kick bot ${member.id}: member is not kickable.`);
+    await message.channel.send({
+      content: `לא הצלחתי להרחיק את הבוט <@${member.id}>. בדקו שלבוט ASTRA יש הרשאת Kick Members ותפקיד גבוה יותר.`,
+      allowedMentions: quiet,
+    });
+    return;
+  }
+  await member.kick(reason);
+}
+
+async function handleSpamGuard(message) {
+  if (data.spamGuard[message.guildId] !== message.channelId) return;
+  const key = `${message.guildId}:${message.channelId}`;
+  const member = message.member;
+  if (!member) return;
+  if (isModerator(member)) {
+    spamSequences.delete(key);
+    return;
+  }
+  const now = Date.now();
+  const previous = spamSequences.get(key);
+  const state = previous && previous.userId === message.author.id && now - previous.lastAt <= SPAM_WINDOW
+    ? previous
+    : { userId: message.author.id, count: 0, warned: false };
+  state.count++;
+  state.lastAt = now;
+  spamSequences.set(key, state);
+  if (spamSequences.size > 2000) {
+    for (const [sequenceKey, sequence] of spamSequences) {
+      if (now - sequence.lastAt > SPAM_WINDOW) spamSequences.delete(sequenceKey);
+    }
+  }
+  if (state.count === 6) {
+    state.warned = true;
+    await message.reply({ content: 'אזהרה: נא להפסיק להציף. הודעה נוספת ברצף תגרור טיים אאוט של 60 שניות.', allowedMentions: quiet });
+  } else if (state.warned && state.count > 6) {
+    spamSequences.delete(key);
+    const reason = 'המשך שליחת הודעות ברצף לאחר אזהרת הצפה.';
+    try {
+      await applyTimeout(member, reason);
+      await notifyTimeout(message, reason);
+    } catch (error) {
+      console.error('Could not timeout spammer:', error.message);
+      await message.channel.send({
+        content: `זוהתה הצפה של <@${message.author.id}>, אך לא ניתן להחיל טיים אאוט. בדקו את הרשאות הבוט וסדר התפקידים.`,
+        allowedMentions: quiet,
+      });
+    }
+  }
+}
+
+async function handleAstraGuard(message) {
+  if (data.astraGuard[message.guildId] !== message.channelId || !isInsultingAstra(message.content)) return;
+  const member = message.member;
+  if (!member || isModerator(member)) return;
+  const key = `${message.guildId}:${message.channelId}:${message.author.id}`;
+  const now = Date.now();
+  const previous = astraWarnings.get(key);
+  if (previous && now - previous < ASTRA_WARNING_WINDOW) {
+    astraWarnings.delete(key);
+    const reason = 'המשך העלבת ASTRA לאחר אזהרה.';
+    try {
+      await applyTimeout(member, reason);
+      await notifyTimeout(message, reason);
+    } catch (error) {
+      console.error('Could not timeout user for insulting ASTRA:', error.message);
+      await message.channel.send({
+        content: `זוהתה שוב העלבה של ASTRA מצד <@${message.author.id}>, אך לא ניתן להחיל טיים אאוט. בדקו את הרשאות הבוט וסדר התפקידים.`,
+        allowedMentions: quiet,
+      });
+    }
+    return;
+  }
+  astraWarnings.set(key, now);
+  await message.reply({ content: 'שים לב איך אתה מדבר על ASTRA 🤖', allowedMentions: quiet });
+}
+
 async function onMessage(message) {
-  if (!message.guild || message.author.bot || !message.content || data.ai[message.guildId] !== message.channelId) return;
+  if (!message.guild) return;
+  if (message.author.bot) {
+    if (data.botGuard[message.guildId] === message.channelId) await enforceBotGuard(message);
+    return;
+  }
+  if (!message.content) return;
+  await handleSpamGuard(message);
+  await handleAstraGuard(message);
+  if (data.ai[message.guildId] !== message.channelId) return;
   const say = (content) => message.reply({ content, allowedMentions: quiet });
-  if (!aiKey()) return void await say('ה-AI עוד לא מוגדר: צריך להכניס מפתח Gemini בפאנל (מ-aistudio.google.com/apikey).');
+  if (!aiKey()) return void await say('ה-AI עוד לא מוגדר: צריך להכניס מפתח Gemini בפאנל (m-aistudio.google.com/apikey).');
   const wait = limited(message.author.id);
   if (wait) return void await say(wait);
   // תור נפרד לכל משתמש, כדי שאף אחד לא יחכה לאחרים
@@ -598,7 +820,40 @@ async function onCommand(i) {
   if (i.commandName !== 'פידבק') await ack(i); // פידבק פותח חלון, ואסור לאשר לפניו
   const g = i.guildId;
   const name = i.commandName;
-  if (name === 'טיקט') {
+  if (name === 'הבטחה') {
+    if (!i.memberPermissions.has(P.ManageGuild)) return secret(i, 'רק מנהל שרת יכול להגדיר הגנת הצפה.');
+    if (data.spamGuard[g] === i.channelId) {
+      delete data.spamGuard[g];
+      save();
+      return secret(i, 'הגנת ההצפה כובתה בחדר הזה.');
+    }
+    data.spamGuard[g] = i.channelId;
+    save();
+    return secret(i, 'הגנת ההצפה הופעלה כאן: אחרי 6 הודעות רצופות תופיע אזהרה; הודעה נוספת תגרור טיים אאוט של 60 שניות.');
+  } else if (name === 'הבטחה-שניה') {
+    if (!i.memberPermissions.has(P.Administrator)) return secret(i, 'רק מנהל יכול להגדיר הרחקת בוטים.');
+    if (data.botGuard[g] === i.channelId) {
+      delete data.botGuard[g];
+      save();
+      return secret(i, 'הרחקת בוטים כובתה בחדר הזה.');
+    }
+    const botMember = await i.guild.members.fetchMe();
+    if (!botMember.permissions.has(P.KickMembers)) return secret(i, 'לבוט ASTRA חסרה הרשאת Kick Members.');
+    if (!botMember.permissions.has(P.ModerateMembers)) return secret(i, 'לבוט ASTRA חסרה הרשאת Moderate Members.');
+    data.botGuard[g] = i.channelId;
+    save();
+    return secret(i, 'הגנת הבוטים הופעלה. בוט אחר שיכתוב כאן יקבל ניסיון טיים אאוט ולאחר מכן יורחק מהשרת.');
+  } else if (name === 'אסטרהבק') {
+    if (!i.memberPermissions.has(P.ManageGuild)) return secret(i, 'רק מנהל שרת יכול להגדיר את ההגנה על ASTRA.');
+    if (data.astraGuard[g] === i.channelId) {
+      delete data.astraGuard[g];
+      save();
+      return secret(i, 'ההגנה על ASTRA כובתה בחדר הזה.');
+    }
+    data.astraGuard[g] = i.channelId;
+    save();
+    return secret(i, 'ההגנה על ASTRA הופעלה. אזכור רגיל לא יפעיל תגובה; העלבה תגרור אזהרה, והמשך בתוך 10 דקות יגרור טיים אאוט של 60 שניות.');
+  } else if (name === 'טיקט') {
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const e = embed(0x7983f5, '🎫 מרכז התמיכה של ASTRATWEAKS', 'בחרו נושא בתפריט למטה ונפתח לכם חדר פרטי מול הצוות.\n\n' +
       Object.values(TYPES).map((t) => `${t.emoji} **${t.label}**\n${t.text}`).join('\n\n')).setFooter({ text: 'טיקט פתוח אחד לכל משתמש' });
@@ -615,7 +870,7 @@ async function onCommand(i) {
     await i.reply(`<@${user.id}> נוסף לטיקט.`);
   } else if (name === 'שלום') {
     data.welcome[g] = i.channelId; save();
-    await secret(i, 'הודעות ברוך הבא ופרידה יישלחו בחדר הזה.');
+    await secret(i, 'הודעות ברוך הבא ופרידה יישלחו לכאן.');
   } else if (name === 'בדיקת-שלום') {
     await i.reply({ ...welcomeMessage(i.member), flags: MessageFlags.Ephemeral });
   } else if (name === 'תפקיד-כניסה') {
@@ -654,7 +909,7 @@ async function onCommand(i) {
     await secret(i, 'ההודעה נשלחה.');
   } else if (name === 'לוג-פידבק') {
     data.feedbackLog[g] = i.channelId; save();
-    await secret(i, 'הפידבקים יישלחו לחדר הזה.');
+    await secret(i, 'הפידבקים יישלחו לכאן.');
   } else if (name === 'המפרט-שלי') {
     data.profiles[i.user.id] = i.options.getString('מפרט'); save();
     await secret(i, '✅ נשמר. ה-AI יתאים לך תשובות. למחיקה: /שכח-אותי');
