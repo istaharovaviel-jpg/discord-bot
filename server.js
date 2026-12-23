@@ -72,11 +72,15 @@ function updateCustomCommands(registered) {
     const saved = state.customCommands.find(savedCommand => savedCommand.name === command.name);
     const option = command.options[0];
     if (option?.type === 8 && option.name === 'תפקיד') {
-      customCommands.set(command.name, { name: command.name, description: command.description, action: 'verify' });
+      customCommands.set(command.name, {
+        name: command.name,
+        description: saved?.instruction || saved?.description || command.description,
+        action: 'verify',
+      });
     } else if (option?.type === 3 && option.name === 'הודעה') {
       customCommands.set(command.name, {
         name: command.name,
-        description: command.description,
+        description: saved?.instruction || saved?.description || command.description,
         action: 'reply',
         response: saved?.response || null,
       });
@@ -279,16 +283,16 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
   const name = typeof req.body.name === 'string' ? req.body.name.trim().toLowerCase() : '';
   const instruction = typeof req.body.instruction === 'string' ? req.body.instruction.trim() : '';
   const response = typeof req.body.response === 'string' ? req.body.response.trim() : '';
-  if (!/^[a-z0-9_-]{1,32}$/.test(name)) {
-    throw new Error('שם הפקודה צריך להכיל באנגלית עד 32 תווים: אותיות קטנות, מספרים, מקף או קו תחתון.');
+  if (!/^[a-z0-9_\u05D0-\u05EA-]{1,32}$/.test(name)) {
+    throw new Error('שם הפקודה צריך להכיל עד 32 תווים: אותיות באנגלית קטנות או בעברית, מספרים, מקף או קו תחתון.');
   }
-  if (!instruction || instruction.length > 100) {
-    throw new Error('תיאור הפעולה חייב להכיל בין תו אחד ל-100 תווים.');
+  if (!instruction || instruction.length > 1000) {
+    throw new Error('תיאור הפעולה חייב להכיל בין תו אחד ל-1,000 תווים.');
   }
   if (response.length > 1900) throw new Error('התוכן הקבוע ארוך מדי.');
   const isVerification = /אימות|verify/i.test(instruction) && /תפקיד|רול|role/i.test(instruction);
   const actionType = isVerification ? 'verify' : 'reply';
-  const description = instruction;
+  const description = instruction.slice(0, 100);
   if (builtInCommandNames.has(name)) throw new Error('השם כבר שמור לפקודה מובנית.');
 
   const existing = await client.application.commands.fetch();
@@ -311,7 +315,7 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
   const registered = await client.application.commands.set([...preserved, custom]);
   state.customCommands = [
     ...state.customCommands.filter(saved => saved.name !== name),
-    { name, description, action: actionType, response: actionType === 'reply' ? response : null },
+    { name, description, instruction, action: actionType, response: actionType === 'reply' ? response : null },
   ];
   saveState();
   updateCustomCommands(registered);

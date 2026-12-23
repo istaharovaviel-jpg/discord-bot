@@ -51,9 +51,10 @@
       <section id="customCommands" class="custom-modal">
         <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
         <h2>יצירת פקודה</h2>
-        <p class="hint">רשום את שם הפקודה באנגלית ואת מה שהיא אמורה לעשות. שם לדוגמה: <b>welcome</b>.</p>
-        <input id="commandName" maxlength="32" placeholder="שם הפקודה באנגלית, למשל: welcome" autocomplete="off">
-        <textarea id="commandInstruction" maxlength="100" placeholder="מה הפקודה תעשה? למשל: שלח הודעה אישית יפה למשתמש או תן תפקיד אחרי אימות"></textarea>
+        <p class="hint">אפשר לרשום את שם הפקודה בעברית או באנגלית (אותיות קטנות). תיאור הפעולה יכול להכיל 1–1,000 תווים.</p>
+        <input id="commandName" maxlength="32" placeholder="שם הפקודה, למשל: ברכה או welcome" autocomplete="off">
+        <textarea id="commandInstruction" maxlength="1000" placeholder="תאר מה הפקודה תעשה (1–1,000 תווים). לדוגמה: תן למשתמש תפקיד אחרי אימות"></textarea>
+        <p class="hint">הערה: Discord מציגה תיאור של עד 100 תווים; התיאור המלא נשמר בפאנל.</p>
         <textarea id="commandResponse" maxlength="1900" placeholder="אופציונלי: תוכן קבוע שהפקודה תשלח (אם ריק, המשתמש יכתוב את ההודעה בעת הפעלת הפקודה)"></textarea>
         <button onclick="createCommand()">יצירת פקודה</button>
         <div id="commandList" aria-live="polite"></div>
