@@ -355,19 +355,31 @@ async function askAI(messages, userId, onText = () => {}) {
   const profile = data.profiles[userId];
   const system = SYSTEM + (profile ? `\nפרטי המחשב שהפונה מסר (מידע בלבד): ${profile}` : '');
   const contents = messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-  // קודם המודל המהיר, ואם הוא נכשל או עמוס עוברים לגיבוי
-  const models = [[process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 'minimal'], ['gemini-3.6-flash', 'low']];
+  // משתמשים במודל מהיר ובמחיר נמוך; מעבר לגיבוי רק כשבקשה אמיתית נכשלה.
+  const models = [
+    [process.env.GEMINI_MODEL || 'gemini-2.5-flash', null],
+    ['gemini-2.0-flash', null],
+  ];
   let res;
   let failure;
-  for (const [model, thinkingLevel] of models) {
+  for (const [model] of models) {
     const abort = new AbortController();
-    const wait = setTimeout(() => abort.abort(), 12000); // רק עד שמתחילה תשובה
+    const wait = setTimeout(() => abort.abort(), 8000);
     const total = setTimeout(() => abort.abort(), 60000);
     try {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': aiKey() },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 2000, thinkingConfig: { thinkingLevel } } }),
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents,
+          generationConfig: {
+            maxOutputTokens: 1200,
+            temperature: 0.7,
+            topP: 0.9,
+            responseMimeType: 'text/plain',
+          },
+        }),
         signal: abort.signal,
       });
       if (res.ok) break;
@@ -376,8 +388,8 @@ async function askAI(messages, userId, onText = () => {}) {
       failure = e;
     } finally {
       clearTimeout(wait);
+      clearTimeout(total);
     }
-    clearTimeout(total);
     console.error(model, failure.message);
   }
   if (!res?.ok) throw failure;
@@ -559,7 +571,10 @@ async function applyTimeout(member, reason) {
   if (!botMember.permissions.has(P.ModerateMembers) || !member.moderatable) {
     throw new Error('חסרה הרשאת Moderate Members או שהמשתמש מעל תפקיד הבוט.');
   }
-  await member.timeout(60_000, reason);
+  await Promise.race([
+    member.timeout(60_000, reason),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Discord timeout request timed out')), 4000)),
+  ]);
 }
 
 async function notifyTimeout(message, reason) {
@@ -577,7 +592,10 @@ async function enforceBotGuard(message) {
   const reason = 'בוט שאינו ASTRA פרסם הודעה בחדר המוגן.';
   if (member.moderatable) {
     try {
-      await member.timeout(60_000, reason);
+      await Promise.race([
+        member.timeout(60_000, reason),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Discord timeout request timed out')), 4000)),
+      ]);
     } catch (error) {
       console.error(`Could not timeout bot ${member.id}; continuing with kick:`, error.message);
     }
@@ -659,7 +677,7 @@ async function handleAstraGuard(message) {
     return;
   }
   astraWarnings.set(key, now);
-  await message.reply({ content: 'שים לב איך אתה מדבר על ASTRA 🤖', allowedMentions: quiet });
+  await message.reply({ content: 'שים לב איך אתה מדבר על ASTRA יא בן שרמוטה', allowedMentions: quiet });
 }
 
 async function onMessage(message) {
