@@ -78,6 +78,8 @@ function updateCustomCommands(registered) {
         action: saved.action || (option?.type === 8 ? 'verify' : 'reply'),
         response: saved.response || null,
         image: saved.image || null,
+        title: saved.title || null,
+        buttons: Array.isArray(saved.buttons) ? saved.buttons : [],
       });
       continue;
     }
@@ -286,8 +288,8 @@ app.post('/api/redeem', async (req, res) => {
 });
 
 app.get('/api/custom-commands', requireAuth, (req, res) => {
-  res.json({ commands: [...customCommands.values()].map(({ name, description, action, image }) => ({
-    name, description, action, image: Boolean(image),
+  res.json({ commands: [...customCommands.values()].map(({ name, description, action, image, buttons }) => ({
+    name, description, action, image: Boolean(image), buttons: buttons?.length || 0,
   })) });
 });
 const CUSTOM_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -313,6 +315,7 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
     ? req.body.description.trim()
     : typeof req.body.instruction === 'string' ? req.body.instruction.trim() : '';
   const response = typeof req.body.response === 'string' ? req.body.response.trim() : '';
+  const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
   const requestedAction = req.body.action;
   const image = readCustomImage(req.body.image);
   if (!/^[a-z0-9_\u05D0-\u05EA-]{1,32}$/.test(name)) {
@@ -321,10 +324,32 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
   if (!instruction || instruction.length > 1000) {
     throw new Error('תיאור הפעולה חייב להכיל בין תו אחד ל-1,000 תווים.');
   }
-  if (response.length > 1900) throw new Error('ההודעה שהבוט ישלח יכולה להכיל עד 1,900 תווים.');
+  if (title.length > 256) throw new Error('כותרת ההודעה יכולה להכיל עד 256 תווים.');
   const inferredAction = /אימות|verify/i.test(instruction) && /תפקיד|רול|role/i.test(instruction) ? 'verify' : 'reply';
   const actionType = requestedAction || inferredAction;
-  if (!['verify', 'reply'].includes(actionType)) throw new Error('בחרו פעולה מוכרת לפקודה.');
+  if (!['verify', 'reply', 'buttons'].includes(actionType)) throw new Error('בחרו פעולה מוכרת לפקודה.');
+  const maxResponseLength = actionType === 'buttons' ? 4000 : 1900;
+  if (response.length > maxResponseLength) {
+    throw new Error(`ההודעה יכולה להכיל עד ${maxResponseLength.toLocaleString('he-IL')} תווים.`);
+  }
+  let buttons = [];
+  if (actionType === 'buttons') {
+    if (!Array.isArray(req.body.buttons) || req.body.buttons.length < 1 || req.body.buttons.length > 5) {
+      throw new Error('הוסיפו בין כפתור אחד לחמישה.');
+    }
+    buttons = req.body.buttons.map(button => {
+      const label = typeof button?.label === 'string' ? button.label.trim() : '';
+      const buttonResponse = typeof button?.response === 'string' ? button.response.trim() : '';
+      if (!label || label.length > 80) throw new Error('שם הכפתור חייב להכיל בין תו אחד ל-80 תווים.');
+      if (!buttonResponse || buttonResponse.length > 1900) {
+        throw new Error('תשובת כל כפתור חייבת להכיל בין תו אחד ל-1,900 תווים.');
+      }
+      return { label, response: buttonResponse };
+    });
+    if (!title && !response && !image) {
+      throw new Error('הוסיפו כותרת, טקסט או תמונה להודעה עם הכפתורים.');
+    }
+  }
   if (actionType === 'reply' && !response && !image) {
     throw new Error('כדי שהפקודה תגיב מיד, הוסיפו הודעה או תמונה לשליחה.');
   }
@@ -349,7 +374,11 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
   const registered = await client.application.commands.set([...preserved, custom]);
   state.customCommands = [
     ...state.customCommands.filter(saved => saved.name !== name),
-    { name, description, instruction, action: actionType, response: actionType === 'reply' ? response : null, image },
+    {
+      name, description, instruction, action: actionType,
+      response: ['reply', 'buttons'].includes(actionType) ? response : null,
+      image, title: actionType === 'buttons' ? title : null, buttons,
+    },
   ];
   saveState();
   updateCustomCommands(registered);
@@ -359,6 +388,7 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
     description: command.description,
     action: command.action,
     image: Boolean(command.image),
+    buttons: command.buttons?.length || 0,
   } });
 }));
 app.delete('/api/custom-commands/:name', requireAuth, action(async (req, res) => {

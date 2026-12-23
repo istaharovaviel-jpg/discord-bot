@@ -502,6 +502,25 @@ async function onCommand(i) {
       }
       return i.reply(payload);
     }
+    if (custom.action === 'buttons') {
+      const panelEmbed = new EmbedBuilder().setColor(0x5865f2).setTitle(custom.title || `/${i.commandName}`);
+      if (custom.response) panelEmbed.setDescription(custom.response);
+      const payload = {
+        embeds: [panelEmbed],
+        components: [row(...custom.buttons.map((item, index) =>
+          new ButtonBuilder()
+            .setCustomId(`cc:${i.commandName}:${index}`)
+            .setLabel(item.label)
+            .setStyle(ButtonStyle.Primary)))],
+        allowedMentions: quiet,
+      };
+      if (custom.image) {
+        panelEmbed.setImage(`attachment://${custom.image.name}`);
+        payload.files = [new AttachmentBuilder(Buffer.from(custom.image.data, 'base64'), { name: custom.image.name })];
+      }
+      await i.channel.send(payload);
+      return secret(i, 'ההודעה עם הכפתורים נשלחה.');
+    }
     if (custom.action === 'verify') {
       if (!i.memberPermissions.has(P.Administrator)) return secret(i, 'רק מנהל יכול להגדיר הודעת אימות.');
       const role = i.options.getRole('תפקיד');
@@ -669,6 +688,13 @@ async function onInteraction(i) {
   }
   if (i.isModalSubmit() && i.customId.startsWith('ticket_modal:')) return openTicket(i, i.customId.split(':')[1]);
   if (!i.isButton()) return;
+  if (i.customId.startsWith('cc:')) {
+    const [, name, rawIndex] = i.customId.split(':');
+    const index = Number(rawIndex);
+    const configured = customCommands.get(name)?.buttons?.[index];
+    if (!configured) return secret(i, 'הכפתור הזה כבר לא פעיל.');
+    return i.reply({ content: configured.response, flags: MessageFlags.Ephemeral, allowedMentions: quiet });
+  }
   if (i.customId === 'verify') return verify(i);
   if (i.customId.startsWith('verify:')) return verify(i, i.customId.slice('verify:'.length));
   if (i.customId === 'feedback_open') return showFeedback(i);

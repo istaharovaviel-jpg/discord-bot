@@ -18,6 +18,8 @@
     h2{font-size:18px;margin:0 0 8px}.hint{color:#aaa;font-size:14px;line-height:1.5}
     .command-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #3a3d45;padding-top:10px;margin-top:10px}
     .command-text{overflow-wrap:anywhere}.command-delete{width:auto;min-width:76px;background:#3a3d45}
+    .custom-button-config{border-top:1px solid #3a3d45;margin-top:8px;padding-top:8px}
+    .custom-button-remove{background:#3a3d45}
     .network-error{background:#3b2525;border:1px solid #ed4245;border-radius:10px;padding:10px;margin:8px 0}
     .custom-modal{display:none}.custom-modal.open{display:block}
     .custom-close{float:left;width:auto;min-width:44px;margin:0 0 8px 8px;background:#3a3d45}
@@ -51,21 +53,29 @@
       <section id="customCommands" class="custom-modal">
         <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
         <h2>יצירת פקודה</h2>
-        <p class="hint">בחרו שם, תיאור ומה יקרה כשמפעילים את הפקודה. אפשר לבחור שליחת הודעה/תמונה או אימות תפקיד.</p>
+        <p class="hint">בחרו שם, תיאור ומה יקרה כשמפעילים את הפקודה: שליחת הודעה/תמונה, הודעה עם כפתורים או אימות תפקיד.</p>
         <input id="commandName" maxlength="32" placeholder="שם הפקודה, למשל: ברכה או welcome" autocomplete="off">
         <textarea id="commandDescription" maxlength="1000" placeholder="תיאור הפקודה (1–1,000 תווים)"></textarea>
         <p class="hint">הערה: Discord מציגה תיאור של עד 100 תווים; התיאור המלא נשמר בפאנל.</p>
         <label for="commandAction">מה הפקודה תעשה כשמפעילים אותה?</label>
         <select id="commandAction" onchange="updateCustomActionFields()">
           <option value="reply">שליחת הודעה ותמונה</option>
+          <option value="buttons">הודעה עם כפתורים</option>
           <option value="verify">אימות עם תפקיד</option>
         </select>
         <div id="replySettings">
           <textarea id="commandResponse" maxlength="1900" placeholder="ההודעה שהבוט ישלח מיד כשמפעילים את הפקודה"></textarea>
         </div>
+        <div id="buttonSettings" hidden>
+          <input id="commandTitle" maxlength="256" placeholder="כותרת ההודעה">
+          <textarea id="commandPanelText" maxlength="4000" placeholder="הטקסט שיופיע בהודעה עם הכפתורים"></textarea>
+          <div id="customButtonList"></div>
+          <button type="button" class="secondary" onclick="addCustomButton()">הוספת כפתור</button>
+        </div>
         <label for="commandImage">תמונה מצורפת (PNG, JPG, GIF או WebP, עד 5MB)</label>
         <input id="commandImage" type="file" accept="image/png,image/jpeg,image/gif,image/webp">
-        <p class="hint">בפקודת אימות, בוחרים את התפקיד בעת הפעלת הפקודה. אפשר לצרף תמונה גם להודעת האימות.</p>
+        <p class="hint">לכל כפתור קובעים כיתוב ותשובה שהבוט ישלח למי שלוחץ. אפשר להוסיף עד 5 כפתורים; הם שולחים תשובת טקסט בלבד.</p>
+        <p class="hint">בפקודת אימות, בוחרים את התפקיד בעת הפעלת הפקודה. אפשר לצרף תמונה גם להודעת האימות או לכרטיס הכפתורים.</p>
         <button onclick="createCommand()">יצירת פקודה</button>
         <div id="commandList" aria-live="polite"></div>
       </section>
@@ -89,7 +99,18 @@
       $('customCommands').classList.remove('open');
     }
     function updateCustomActionFields(){
-      $('replySettings').hidden=$('commandAction').value==='verify';
+      const action=val('commandAction');
+      $('replySettings').hidden=action!=='reply';
+      $('buttonSettings').hidden=action!=='buttons';
+    }
+    function addCustomButton(){
+      const list=$('customButtonList');
+      if(list.children.length>=5){$('msg').textContent='אפשר להוסיף עד 5 כפתורים.';return}
+      const item=document.createElement('div');item.className='custom-button-config';
+      const label=document.createElement('input');label.className='custom-button-label';label.maxLength=80;label.placeholder='הכיתוב שיופיע על הכפתור';
+      const response=document.createElement('textarea');response.className='custom-button-response';response.maxLength=1900;response.placeholder='מה הבוט ישיב כשלוחצים על הכפתור';
+      const remove=document.createElement('button');remove.type='button';remove.className='custom-button-remove';remove.textContent='הסרת כפתור';remove.onclick=()=>item.remove();
+      item.append(label,response,remove);list.append(item);
     }
     async function api(path,body,method='POST'){
       const options=body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:method==='GET'?{}:{method};
@@ -106,7 +127,8 @@
         for(const command of commands){
           const item=document.createElement('div');item.className='command-item';
           const text=document.createElement('span');text.className='command-text';
-          text.textContent=`/${command.name} · ${command.description} (${command.action==='verify'?'אימות':'הודעה'}${command.image?' · תמונה':''})`;
+          const actionName=command.action==='verify'?'אימות':command.action==='buttons'?'כפתורים':'הודעה';
+          text.textContent=`/${command.name} · ${command.description} (${actionName}${command.image?' · תמונה':''}${command.buttons?` · ${command.buttons} כפתורים`:''})`;
           const remove=document.createElement('button');remove.className='command-delete';remove.textContent='מחיקה';
           remove.onclick=async()=>{
             if(!confirm(`למחוק את /${command.name}?`))return;
@@ -136,14 +158,22 @@
       $('msg').textContent='יוצר ומסנכרן...';
       try{
         const image=await readCommandImage();
+        const action=val('commandAction');
+        const buttons=action==='buttons'?[...$('customButtonList').children].map(item=>({
+          label:item.querySelector('.custom-button-label').value,
+          response:item.querySelector('.custom-button-response').value,
+        })):[];
         await api('custom-commands',{
           name:val('commandName').trim().toLowerCase(),
           description:val('commandDescription'),
-          action:val('commandAction'),
-          response:val('commandResponse'),
+          action,
+          response:action==='buttons'?val('commandPanelText'):val('commandResponse'),
+          title:val('commandTitle'),
+          buttons,
           image,
         });
-        $('commandName').value='';$('commandDescription').value='';$('commandResponse').value='';$('commandImage').value='';
+        $('commandName').value='';$('commandDescription').value='';$('commandResponse').value='';$('commandPanelText').value='';$('commandTitle').value='';$('commandImage').value='';
+        $('customButtonList').replaceChildren();addCustomButton();
         $('msg').textContent='הפקודה נשמרה. ייתכן ש-Discord יציג אותה אחרי זמן קצר.';
         await loadCustomCommands();
       }catch(e){$('msg').textContent=e.message}
@@ -204,6 +234,7 @@
     async function logout(){await api('logout');refresh()}
     window.addEventListener('online',reconnect);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconnect()});
+    addCustomButton();
     refresh();
   </script>
 </body>
