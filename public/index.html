@@ -11,10 +11,13 @@
     main{max-width:460px;margin:auto;padding:20px}
     h1{font-size:22px;margin:12px 0 18px}
     section{background:#23252b;border:1px solid #34363d;border-radius:14px;padding:16px;margin:12px 0}
-    input,button{width:100%;min-height:48px;border-radius:10px;border:1px solid #484b55;padding:12px;font:inherit}
-    input{background:#17181c;color:#fff;margin:8px 0}button{border:0;margin-top:8px;background:#5865f2;color:#fff;font-weight:700}
+    input,select,button{width:100%;min-height:48px;border-radius:10px;border:1px solid #484b55;padding:12px;font:inherit}
+    input,select{background:#17181c;color:#fff;margin:8px 0}button{border:0;margin-top:8px;background:#5865f2;color:#fff;font-weight:700}
     .stop{background:#ed4245}.secondary{background:#3a3d45}.status{display:flex;justify-content:space-between;gap:8px}
     #msg{min-height:24px;color:#f5c542}
+    h2{font-size:18px;margin:0 0 8px}.hint{color:#aaa;font-size:14px;line-height:1.5}
+    .command-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #3a3d45;padding-top:10px;margin-top:10px}
+    .command-text{overflow-wrap:anywhere}.command-delete{width:auto;min-width:76px;background:#3a3d45}
     [hidden]{display:none!important}
   </style>
 </head>
@@ -26,23 +29,69 @@
       <input id="password" type="password" placeholder="סיסמת הפאנל" autocomplete="current-password">
       <button onclick="login()">כניסה</button>
     </section>
-    <section id="panel" hidden>
-      <div class="status"><b id="status">מתחבר...</b><b id="guilds"></b></div>
-      <input id="token" type="password" placeholder="טוקן Discord" autocomplete="off">
-      <button onclick="act('start',{token:val('token')})">הדלקה (ON)</button>
-      <button class="stop" onclick="act('stop')">כיבוי (OFF)</button>
-      <button class="secondary" onclick="act('commands',{},'הפקודות נוספו')">הוספת/עדכון פקודות</button>
-      <button class="secondary" onclick="act('forget-token',{},'הטוקן נמחק')">מחיקת הטוקן השמור</button>
-      <button class="secondary" onclick="logout()">יציאה</button>
-    </section>
+    <div id="panel" hidden>
+      <section>
+        <div class="status"><b id="status">מתחבר...</b><b id="guilds"></b></div>
+        <input id="token" type="password" placeholder="טוקן Discord" autocomplete="off">
+        <button onclick="act('start',{token:val('token')})">הדלקה (ON)</button>
+        <button class="stop" onclick="act('stop')">כיבוי (OFF)</button>
+        <button class="secondary" onclick="act('commands',{},'הפקודות נוספו')">הוספת/עדכון פקודות</button>
+        <button class="secondary" onclick="act('forget-token',{},'הטוקן נמחק')">מחיקת הטוקן השמור</button>
+        <button class="secondary" onclick="logout()">יציאה</button>
+      </section>
+      <section id="customCommands">
+        <h2>יצירת פקודה</h2>
+        <p class="hint">בחר שם ותיאור, ואז בחר פעולה נתמכת. פקודות חדשות מסתנכרנות עם Discord.</p>
+        <input id="commandName" maxlength="32" placeholder="שם הפקודה, למשל: אימות-חדש">
+        <input id="commandDescription" maxlength="100" placeholder="מה הפקודה עושה">
+        <select id="commandAction" aria-label="פעולת הפקודה">
+          <option value="reply">שליחת הודעה שהמשתמש כותב בהפעלת הפקודה</option>
+          <option value="verify">כפתור אימות שמעניק תפקיד שנבחר</option>
+        </select>
+        <button onclick="createCommand()">יצירת פקודה</button>
+        <div id="commandList" aria-live="polite"></div>
+      </section>
+    </div>
   </main>
   <script>
     const $=id=>document.getElementById(id),val=id=>$(id).value;
-    async function api(path,body){
-      const r=await fetch('/api/'+path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{});
+    async function api(path,body,method='POST'){
+      const options=body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:method==='GET'?{}:{method};
+      const r=await fetch('/api/'+path,options);
       const d=await r.json();
       if(!r.ok)throw new Error(d.error||'שגיאת שרת');
       return d;
+    }
+    async function loadCustomCommands(){
+      try{
+        const {commands}=await api('custom-commands',undefined,'GET');
+        const list=$('commandList');list.replaceChildren();
+        for(const command of commands){
+          const item=document.createElement('div');item.className='command-item';
+          const text=document.createElement('span');text.className='command-text';
+          text.textContent=`/${command.name} · ${command.description} (${command.action==='verify'?'אימות':'הודעה'})`;
+          const remove=document.createElement('button');remove.className='command-delete';remove.textContent='מחיקה';
+          remove.onclick=async()=>{
+            if(!confirm(`למחוק את /${command.name}?`))return;
+            try{await api('custom-commands/'+encodeURIComponent(command.name),undefined,'DELETE');await loadCustomCommands()}
+            catch(e){$('msg').textContent=e.message}
+          };
+          item.append(text,remove);list.append(item);
+        }
+      }catch(e){if(e.message!=='יש להתחבר')$('msg').textContent=e.message}
+    }
+    async function createCommand(){
+      $('msg').textContent='יוצר ומסנכרן...';
+      try{
+        await api('custom-commands',{
+          name:val('commandName'),
+          description:val('commandDescription'),
+          action:val('commandAction'),
+        });
+        $('commandName').value='';$('commandDescription').value='';
+        $('msg').textContent='הפקודה נשמרה. ייתכן ש-Discord יציג אותה אחרי זמן קצר.';
+        await loadCustomCommands();
+      }catch(e){$('msg').textContent=e.message}
     }
     async function refresh(){
       try{
@@ -51,6 +100,7 @@
         $('status').textContent=({online:'🟢 מחובר',connecting:'🟡 מתחבר',offline:'⚪ כבוי'})[s.status]+(s.tag?' · '+s.tag:'');
         $('guilds').textContent=s.guilds?`${s.guilds} שרתים`:'';
         if(s.error)$('msg').textContent=s.error;
+        if(s.status==='online'&&!$('customCommands').dataset.loaded){$('customCommands').dataset.loaded='true';loadCustomCommands()}
       }catch(e){
         if(e.message==='יש להתחבר'){$('login').hidden=false;$('panel').hidden=true}
         else $('msg').textContent='אין חיבור לשרת';
@@ -58,7 +108,10 @@
     }
     async function act(path,body={},ok=''){
       $('msg').textContent='רגע...';
-      try{await api(path,body);$('msg').textContent=ok;$('token').value=''}
+      try{
+        await api(path,body);$('msg').textContent=ok;$('token').value='';
+        if(path==='start'||path==='commands')await loadCustomCommands();
+      }
       catch(e){$('msg').textContent=e.message}
       refresh();
     }
