@@ -69,12 +69,13 @@
         <div id="buttonSettings" hidden>
           <input id="commandTitle" maxlength="256" placeholder="כותרת ההודעה">
           <textarea id="commandPanelText" maxlength="4000" placeholder="הטקסט שיופיע בהודעה עם הכפתורים"></textarea>
+          <p class="hint">התמונה תופיע בתוך הכרטיס מתחת לכותרת ולטקסט. אפשר לעצב את ההודעה באמצעות הכותרת והטקסט.</p>
           <div id="customButtonList"></div>
           <button type="button" class="secondary" onclick="addCustomButton()">הוספת כפתור</button>
         </div>
         <label for="commandImage">תמונה מצורפת (PNG, JPG, GIF או WebP, עד 5MB)</label>
         <input id="commandImage" type="file" accept="image/png,image/jpeg,image/gif,image/webp">
-        <p class="hint">לכל כפתור קובעים כיתוב ותשובה שהבוט ישלח למי שלוחץ. אפשר להוסיף עד 5 כפתורים; הם שולחים תשובת טקסט בלבד.</p>
+        <p class="hint">לכל כפתור קובעים כיתוב ופעולה: תשובה פרטית או אימות שמעניק תפקיד. אפשר להוסיף עד 5 כפתורים.</p>
         <p class="hint">בפקודת אימות, בוחרים את התפקיד בעת הפעלת הפקודה. אפשר לצרף תמונה גם להודעת האימות או לכרטיס הכפתורים.</p>
         <button onclick="createCommand()">יצירת פקודה</button>
         <div id="commandList" aria-live="polite"></div>
@@ -108,9 +109,19 @@
       if(list.children.length>=5){$('msg').textContent='אפשר להוסיף עד 5 כפתורים.';return}
       const item=document.createElement('div');item.className='custom-button-config';
       const label=document.createElement('input');label.className='custom-button-label';label.maxLength=80;label.placeholder='הכיתוב שיופיע על הכפתור';
+      const action=document.createElement('select');action.className='custom-button-action';
+      action.add(new Option('לשלוח תשובה פרטית','reply'));
+      action.add(new Option('אימות והענקת תפקיד','verify'));
+      const responseWrap=document.createElement('div');responseWrap.className='custom-button-response-wrap';
       const response=document.createElement('textarea');response.className='custom-button-response';response.maxLength=1900;response.placeholder='מה הבוט ישיב כשלוחצים על הכפתור';
+      responseWrap.append(response);
+      const roleWrap=document.createElement('div');roleWrap.className='custom-button-role-wrap';roleWrap.hidden=true;
+      const roleId=document.createElement('input');roleId.className='custom-button-role';roleId.inputMode='numeric';roleId.placeholder='מזהה התפקיד שיוענק באימות';
+      const roleHint=document.createElement('p');roleHint.className='hint';roleHint.textContent='העתיקו את מזהה התפקיד מדיסקורד (מצב מפתחים). הבוט יבדוק הרשאות והיררכיית תפקידים.';
+      roleWrap.append(roleId,roleHint);
+      action.onchange=()=>{responseWrap.hidden=action.value!=='reply';roleWrap.hidden=action.value!=='verify'};
       const remove=document.createElement('button');remove.type='button';remove.className='custom-button-remove';remove.textContent='הסרת כפתור';remove.onclick=()=>item.remove();
-      item.append(label,response,remove);list.append(item);
+      item.append(label,action,responseWrap,roleWrap,remove);list.append(item);
     }
     async function api(path,body,method='POST'){
       const options=body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:method==='GET'?{}:{method};
@@ -161,7 +172,9 @@
         const action=val('commandAction');
         const buttons=action==='buttons'?[...$('customButtonList').children].map(item=>({
           label:item.querySelector('.custom-button-label').value,
+          action:item.querySelector('.custom-button-action').value,
           response:item.querySelector('.custom-button-response').value,
+          roleId:item.querySelector('.custom-button-role').value,
         })):[];
         await api('custom-commands',{
           name:val('commandName').trim().toLowerCase(),

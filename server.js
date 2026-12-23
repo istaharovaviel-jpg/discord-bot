@@ -339,12 +339,18 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
     }
     buttons = req.body.buttons.map(button => {
       const label = typeof button?.label === 'string' ? button.label.trim() : '';
+      const buttonAction = button?.action;
       const buttonResponse = typeof button?.response === 'string' ? button.response.trim() : '';
       if (!label || label.length > 80) throw new Error('שם הכפתור חייב להכיל בין תו אחד ל-80 תווים.');
-      if (!buttonResponse || buttonResponse.length > 1900) {
+      if (!['reply', 'verify'].includes(buttonAction)) throw new Error('בחרו פעולה מוכרת לכפתור.');
+      if (buttonAction === 'reply' && (!buttonResponse || buttonResponse.length > 1900)) {
         throw new Error('תשובת כל כפתור חייבת להכיל בין תו אחד ל-1,900 תווים.');
       }
-      return { label, response: buttonResponse };
+      const roleId = typeof button?.roleId === 'string' ? button.roleId.trim() : '';
+      if (buttonAction === 'verify' && !/^\d{17,20}$/.test(roleId)) {
+        throw new Error('כפתור אימות דורש מזהה תפקיד תקין מהשרת.');
+      }
+      return { label, action: buttonAction, response: buttonAction === 'reply' ? buttonResponse : null, roleId: buttonAction === 'verify' ? roleId : null };
     });
     if (!title && !response && !image) {
       throw new Error('הוסיפו כותרת, טקסט או תמונה להודעה עם הכפתורים.');
