@@ -287,6 +287,7 @@ const SYSTEM = [
 ].join('\n');
 const history = new Map(); // channelId -> הודעות
 const queues = new Map(); // עונים לפי הסדר
+const handledAIMessageIds = new Map();
 
 const aiKey = () => process.env.GEMINI_API_KEY || data.geminiKey;
 function setAiKey(key) { data.geminiKey = key; save(); }
@@ -632,7 +633,10 @@ async function applyTimeout(member, reason) {
 
 async function notifyTimeout(message, reason) {
   try {
-    await message.author.send(`קיבלת טיים אאוט למשך 60 שניות בשרת **${message.guild.name}**.\nסיבה: ${reason}`);
+    const teamNotice = reason.includes('המכוונים ל-ASTRA')
+      ? '\n\n# צוות מפתחי תוכנות ה-Python שלנו (רמה C) יבדוק את המקרה בהמשך.'
+      : '';
+    await message.author.send(`קיבלת טיים אאוט למשך 60 שניות בשרת **${message.guild.name}**.\nסיבה: ${reason}${teamNotice}`);
   } catch (error) {
     console.error('Could not DM timeout reason:', error.message);
   }
@@ -739,8 +743,19 @@ async function onMessage(message) {
   await handleSpamGuard(message);
   await handleAstraGuard(message);
   if (data.ai[message.guildId] !== message.channelId) return;
+  if (!aiKey()) return;
+  if (handledAIMessageIds.has(message.id)) return;
+  handledAIMessageIds.set(message.id, Date.now());
+  if (handledAIMessageIds.size > 5000) {
+    const cutoff = Date.now() - 10 * 60_000;
+    for (const [id, timestamp] of handledAIMessageIds) {
+      if (timestamp < cutoff) handledAIMessageIds.delete(id);
+    }
+    while (handledAIMessageIds.size > 5000) {
+      handledAIMessageIds.delete(handledAIMessageIds.keys().next().value);
+    }
+  }
   const say = (content) => message.reply({ content, allowedMentions: quiet });
-  if (!aiKey()) return void await say('ה-AI עוד לא מוגדר: צריך להכניס מפתח Gemini בפאנל (m-aistudio.google.com/apikey).');
   const wait = limited(message.author.id);
   if (wait) return void await say(wait);
   // תור נפרד לכל משתמש, כדי שאף אחד לא יחכה לאחרים
