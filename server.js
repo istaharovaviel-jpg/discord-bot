@@ -34,8 +34,9 @@ if (PANEL_PASSWORD && PANEL_PASSWORD.length < 8) {
 }
 
 const HEADLESS = !PANEL_PASSWORD && Boolean(BOT_TOKEN_ENV);
-let state = { token: BOT_TOKEN_ENV || null, shouldRun: Boolean(BOT_TOKEN_ENV) };
+let state = { token: BOT_TOKEN_ENV || null, shouldRun: Boolean(BOT_TOKEN_ENV), customCommands: [] };
 try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }; } catch {}
+if (!Array.isArray(state.customCommands)) state.customCommands = [];
 if (BOT_TOKEN_ENV) {
   state.token = BOT_TOKEN_ENV;
   state.shouldRun = true;
@@ -68,11 +69,17 @@ async function registerCommands(c) {
 function updateCustomCommands(registered) {
   customCommands = new Map();
   for (const command of registered.values()) {
+    const saved = state.customCommands.find(savedCommand => savedCommand.name === command.name);
     const option = command.options[0];
     if (option?.type === 8 && option.name === 'תפקיד') {
       customCommands.set(command.name, { name: command.name, description: command.description, action: 'verify' });
     } else if (option?.type === 3 && option.name === 'הודעה') {
-      customCommands.set(command.name, { name: command.name, description: command.description, action: 'reply' });
+      customCommands.set(command.name, {
+        name: command.name,
+        description: command.description,
+        action: 'reply',
+        response: saved?.response || null,
+      });
     }
   }
   setCustomCommands([...customCommands.values()]);
@@ -269,19 +276,17 @@ app.get('/api/custom-commands', requireAuth, (req, res) => {
 });
 app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
   if (!client?.isReady()) throw new Error('הבוט צריך להיות מחובר');
-  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const name = typeof req.body.name === 'string' ? req.body.name.trim().toLowerCase() : '';
   const instruction = typeof req.body.instruction === 'string' ? req.body.instruction.trim() : '';
-  if (!/^[\p{Ll}\p{N}_-]{1,32}$/u.test(name)) {
-    throw new Error('שם הפקודה חייב להכיל עד 32 אותיות קטנות, מספרים, מקף או קו תחתון.');
+  const response = typeof req.body.response === 'string' ? req.body.response.trim() : '';
+  if (!/^[a-z0-9_-]{1,32}$/.test(name)) {
+    throw new Error('שם הפקודה צריך להכיל באנגלית עד 32 תווים: אותיות קטנות, מספרים, מקף או קו תחתון.');
   }
   if (!instruction || instruction.length > 100) {
     throw new Error('תיאור הפעולה חייב להכיל בין תו אחד ל-100 תווים.');
   }
+  if (response.length > 1900) throw new Error('התוכן הקבוע ארוך מדי.');
   const isVerification = /אימות|verify/i.test(instruction) && /תפקיד|רול|role/i.test(instruction);
-  const isMessage = /הודעה|טקסט|message|reply/i.test(instruction);
-  if (!isVerification && !isMessage) {
-    throw new Error('כרגע אפשר ליצור פעולת אימות תפקיד או שליחת הודעה. תאר אחת מהן במילים שלך.');
-  }
   const actionType = isVerification ? 'verify' : 'reply';
   const description = instruction;
   if (builtInCommandNames.has(name)) throw new Error('השם כבר שמור לפקודה מובנית.');
@@ -299,9 +304,16 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
     }
     : {
       name, description, contexts: [0],
-      options: [{ type: 3, name: 'הודעה', description: 'הטקסט שיישלח', required: true, max_length: 1900 }],
+      options: response
+        ? [{ type: 3, name: 'הודעה', description: 'הטקסט שיישלח', required: false, max_length: 1900 }]
+        : [{ type: 3, name: 'הודעה', description: 'הטקסט שיישלח', required: true, max_length: 1900 }],
     };
   const registered = await client.application.commands.set([...preserved, custom]);
+  state.customCommands = [
+    ...state.customCommands.filter(saved => saved.name !== name),
+    { name, description, action: actionType, response: actionType === 'reply' ? response : null },
+  ];
+  saveState();
   updateCustomCommands(registered);
   res.json({ ok: true, command: customCommands.get(name) });
 }));
@@ -314,6 +326,8 @@ app.delete('/api/custom-commands/:name', requireAuth, action(async (req, res) =>
     .filter(command => !builtInCommandNames.has(command.name) && command.name !== name)
     .map(command => command.toJSON());
   const registered = await client.application.commands.set(preserved);
+  state.customCommands = state.customCommands.filter(saved => saved.name !== name);
+  saveState();
   updateCustomCommands(registered);
   res.json({ ok: true });
 }));

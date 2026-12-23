@@ -18,6 +18,9 @@
     h2{font-size:18px;margin:0 0 8px}.hint{color:#aaa;font-size:14px;line-height:1.5}
     .command-item{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #3a3d45;padding-top:10px;margin-top:10px}
     .command-text{overflow-wrap:anywhere}.command-delete{width:auto;min-width:76px;background:#3a3d45}
+    .network-error{background:#3b2525;border:1px solid #ed4245;border-radius:10px;padding:10px;margin:8px 0}
+    .custom-modal{display:none}.custom-modal.open{display:block}
+    .custom-close{float:left;width:auto;min-width:44px;margin:0 0 8px 8px;background:#3a3d45}
     [hidden]{display:none!important}
   </style>
 </head>
@@ -36,14 +39,21 @@
         <button onclick="act('start',{token:val('token')})">הדלקה (ON)</button>
         <button class="stop" onclick="act('stop')">כיבוי (OFF)</button>
         <button class="secondary" onclick="act('commands',{},'הפקודות נוספו')">הוספת/עדכון פקודות</button>
+        <button class="secondary" onclick="openCustomCommand()">פקודה אישית</button>
         <button class="secondary" onclick="act('forget-token',{},'הטוקן נמחק')">מחיקת הטוקן השמור</button>
         <button class="secondary" onclick="logout()">יציאה</button>
       </section>
-      <section id="customCommands">
+      <section id="networkError" class="network-error" hidden>
+        אין חיבור לשרת כרגע. הכפתור ינסה להתחבר שוב.
+        <button class="secondary" onclick="refresh()">נסה להתחבר שוב</button>
+      </section>
+      <section id="customCommands" class="custom-modal">
+        <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
         <h2>יצירת פקודה</h2>
-        <p class="hint">כתוב שם ותאר במילים שלך מה הפקודה תעשה. כרגע נתמכות הוראות לאימות תפקיד או לשליחת הודעה.</p>
-        <input id="commandName" maxlength="32" placeholder="שם הפקודה, למשל: אימות-חדש">
-        <textarea id="commandInstruction" maxlength="100" placeholder="למשל: כשמשתמש לוחץ על כפתור אימות, תן לו את התפקיד שנבחר"></textarea>
+        <p class="hint">רשום את שם הפקודה באנגלית ואת מה שהיא אמורה לעשות. שם לדוגמה: <b>welcome</b>.</p>
+        <input id="commandName" maxlength="32" placeholder="שם הפקודה באנגלית, למשל: welcome" autocomplete="off">
+        <textarea id="commandInstruction" maxlength="100" placeholder="מה הפקודה תעשה? למשל: שלח הודעה אישית יפה למשתמש או תן תפקיד אחרי אימות"></textarea>
+        <textarea id="commandResponse" maxlength="1900" placeholder="אופציונלי: תוכן קבוע שהפקודה תשלח (אם ריק, המשתמש יכתוב את ההודעה בעת הפעלת הפקודה)"></textarea>
         <button onclick="createCommand()">יצירת פקודה</button>
         <div id="commandList" aria-live="polite"></div>
       </section>
@@ -57,6 +67,14 @@
   </main>
   <script>
     const $=id=>document.getElementById(id),val=id=>$(id).value;
+    function openCustomCommand(){
+      $('customCommands').classList.add('open');
+      $('customCommands').scrollIntoView({behavior:'smooth',block:'start'});
+      setTimeout(()=>{$('commandName').focus()},300);
+    }
+    function closeCustomCommand(){
+      $('customCommands').classList.remove('open');
+    }
     async function api(path,body,method='POST'){
       const options=body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:method==='GET'?{}:{method};
       const r=await fetch('/api/'+path,options);
@@ -86,10 +104,11 @@
       $('msg').textContent='יוצר ומסנכרן...';
       try{
         await api('custom-commands',{
-          name:val('commandName'),
+          name:val('commandName').trim().toLowerCase(),
           instruction:val('commandInstruction'),
+          response:val('commandResponse'),
         });
-        $('commandName').value='';$('commandInstruction').value='';
+        $('commandName').value='';$('commandInstruction').value='';$('commandResponse').value='';
         $('msg').textContent='הפקודה נשמרה. ייתכן ש-Discord יציג אותה אחרי זמן קצר.';
         await loadCustomCommands();
       }catch(e){$('msg').textContent=e.message}
@@ -105,6 +124,7 @@
     async function refresh(){
       try{
         const s=await api('status');
+        $('networkError').hidden=true;
         $('login').hidden=true;$('panel').hidden=false;
         $('status').textContent=({online:'🟢 מחובר',connecting:'🟡 מתחבר',offline:'⚪ כבוי'})[s.status]+(s.tag?' · '+s.tag:'');
         $('guilds').textContent=s.guilds?`${s.guilds} שרתים`:'';
@@ -112,7 +132,10 @@
         if(s.status==='online'&&!$('customCommands').dataset.loaded){$('customCommands').dataset.loaded='true';loadCustomCommands()}
       }catch(e){
         if(e.message==='יש להתחבר'){$('login').hidden=false;$('panel').hidden=true}
-        else $('msg').textContent='אין חיבור לשרת';
+        else {
+          $('networkError').hidden=false;
+          $('msg').textContent='אין חיבור לשרת';
+        }
       }
     }
     async function act(path,body={},ok=''){

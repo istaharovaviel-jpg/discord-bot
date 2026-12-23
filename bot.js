@@ -494,7 +494,8 @@ async function onCommand(i) {
   const custom = customCommands.get(i.commandName);
   if (custom) {
     if (custom.action === 'reply') {
-      return i.reply({ content: i.options.getString('הודעה'), allowedMentions: quiet });
+      const content = custom.response || i.options.getString('הודעה');
+      return i.reply({ content, allowedMentions: quiet });
     }
     if (custom.action === 'verify') {
       if (!i.memberPermissions.has(P.Administrator)) return secret(i, 'רק מנהל יכול להגדיר הודעת אימות.');
