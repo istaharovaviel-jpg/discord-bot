@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: astratweaks-discord-bot
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: PANEL_PASSWORD
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
