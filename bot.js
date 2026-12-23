@@ -694,6 +694,10 @@ async function onInteraction(i) {
     const configured = customCommands.get(name)?.buttons?.[index];
     if (!configured) return secret(i, 'הכפתור הזה כבר לא פעיל.');
     if (configured.action === 'verify') return verify(i, configured.roleId);
+    if (configured.action === 'public') {
+      await i.channel.send({ content: configured.response, allowedMentions: quiet });
+      return secret(i, 'ההודעה נשלחה בצ׳אט.');
+    }
     return i.reply({ content: configured.response, flags: MessageFlags.Ephemeral, allowedMentions: quiet });
   }
   if (i.customId === 'verify') return verify(i);
