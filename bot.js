@@ -644,9 +644,24 @@ async function notifyTimeout(message, reason) {
 
 async function enforceBotGuard(message) {
   if (data.botGuard[message.guildId] !== message.channelId || message.author.id === message.client.user.id) return;
-  const member = message.member;
-  if (!member) return;
   const reason = 'בוט שאינו ASTRA פרסם הודעה בחדר המוגן.';
+  let deleted = false;
+  try {
+    await message.delete();
+    deleted = true;
+  } catch (error) {
+    console.error(`Could not delete message from bot ${message.author.id}:`, error.message);
+  }
+  const member = message.member;
+  if (!member) {
+    if (!deleted) {
+      await message.channel.send({
+        content: `זוהתה הודעה מאפליקציה חיצונית, אך לא ניתן להסיר אותה. בדקו שלבוט ASTRA יש הרשאת Manage Messages בחדר הזה.`,
+        allowedMentions: quiet,
+      });
+    }
+    return;
+  }
   if (member.moderatable) {
     try {
       await Promise.race([
