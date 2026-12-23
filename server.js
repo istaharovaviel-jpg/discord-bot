@@ -71,18 +71,28 @@ function updateCustomCommands(registered) {
   for (const command of registered.values()) {
     const saved = state.customCommands.find(savedCommand => savedCommand.name === command.name);
     const option = command.options[0];
+    if (saved) {
+      customCommands.set(command.name, {
+        name: command.name,
+        description: saved.instruction || saved.description || command.description,
+        action: saved.action || (option?.type === 8 ? 'verify' : 'reply'),
+        response: saved.response || null,
+        image: saved.image || null,
+      });
+      continue;
+    }
     if (option?.type === 8 && option.name === 'תפקיד') {
       customCommands.set(command.name, {
         name: command.name,
-        description: saved?.instruction || saved?.description || command.description,
+        description: command.description,
         action: 'verify',
       });
     } else if (option?.type === 3 && option.name === 'הודעה') {
       customCommands.set(command.name, {
         name: command.name,
-        description: saved?.instruction || saved?.description || command.description,
+        description: command.description,
         action: 'reply',
-        response: saved?.response || null,
+        response: null,
       });
     }
   }
@@ -146,7 +156,7 @@ async function stopBot() {
 const app = express();
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json({ limit: '7mb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -276,22 +286,48 @@ app.post('/api/redeem', async (req, res) => {
 });
 
 app.get('/api/custom-commands', requireAuth, (req, res) => {
-  res.json({ commands: [...customCommands.values()] });
+  res.json({ commands: [...customCommands.values()].map(({ name, description, action, image }) => ({
+    name, description, action, image: Boolean(image),
+  })) });
 });
+const CUSTOM_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const MAX_CUSTOM_IMAGE_SIZE = 5 * 1024 * 1024;
+function readCustomImage(image) {
+  if (!image) return null;
+  if (typeof image !== 'object' || typeof image.name !== 'string' ||
+      typeof image.mimeType !== 'string' || typeof image.data !== 'string' ||
+      !CUSTOM_IMAGE_TYPES.has(image.mimeType)) {
+    throw new Error('אפשר להעלות תמונת PNG, JPG, GIF או WebP בלבד.');
+  }
+  const buffer = Buffer.from(image.data, 'base64');
+  if (!buffer.length || buffer.length > MAX_CUSTOM_IMAGE_SIZE || buffer.toString('base64') !== image.data) {
+    throw new Error('התמונה חייבת להיות עד 5MB.');
+  }
+  const name = path.basename(image.name).replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 100) || 'image';
+  return { name, mimeType: image.mimeType, data: buffer.toString('base64') };
+}
 app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
   if (!client?.isReady()) throw new Error('הבוט צריך להיות מחובר');
   const name = typeof req.body.name === 'string' ? req.body.name.trim().toLowerCase() : '';
-  const instruction = typeof req.body.instruction === 'string' ? req.body.instruction.trim() : '';
+  const instruction = typeof req.body.description === 'string'
+    ? req.body.description.trim()
+    : typeof req.body.instruction === 'string' ? req.body.instruction.trim() : '';
   const response = typeof req.body.response === 'string' ? req.body.response.trim() : '';
+  const requestedAction = req.body.action;
+  const image = readCustomImage(req.body.image);
   if (!/^[a-z0-9_\u05D0-\u05EA-]{1,32}$/.test(name)) {
     throw new Error('שם הפקודה צריך להכיל עד 32 תווים: אותיות באנגלית קטנות או בעברית, מספרים, מקף או קו תחתון.');
   }
   if (!instruction || instruction.length > 1000) {
     throw new Error('תיאור הפעולה חייב להכיל בין תו אחד ל-1,000 תווים.');
   }
-  if (response.length > 1900) throw new Error('התוכן הקבוע ארוך מדי.');
-  const isVerification = /אימות|verify/i.test(instruction) && /תפקיד|רול|role/i.test(instruction);
-  const actionType = isVerification ? 'verify' : 'reply';
+  if (response.length > 1900) throw new Error('ההודעה שהבוט ישלח יכולה להכיל עד 1,900 תווים.');
+  const inferredAction = /אימות|verify/i.test(instruction) && /תפקיד|רול|role/i.test(instruction) ? 'verify' : 'reply';
+  const actionType = requestedAction || inferredAction;
+  if (!['verify', 'reply'].includes(actionType)) throw new Error('בחרו פעולה מוכרת לפקודה.');
+  if (actionType === 'reply' && !response && !image) {
+    throw new Error('כדי שהפקודה תגיב מיד, הוסיפו הודעה או תמונה לשליחה.');
+  }
   const description = instruction.slice(0, 100);
   if (builtInCommandNames.has(name)) throw new Error('השם כבר שמור לפקודה מובנית.');
 
@@ -308,18 +344,22 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
     }
     : {
       name, description, contexts: [0],
-      options: response
-        ? [{ type: 3, name: 'הודעה', description: 'הטקסט שיישלח', required: false, max_length: 1900 }]
-        : [{ type: 3, name: 'הודעה', description: 'הטקסט שיישלח', required: true, max_length: 1900 }],
+      options: [],
     };
   const registered = await client.application.commands.set([...preserved, custom]);
   state.customCommands = [
     ...state.customCommands.filter(saved => saved.name !== name),
-    { name, description, instruction, action: actionType, response: actionType === 'reply' ? response : null },
+    { name, description, instruction, action: actionType, response: actionType === 'reply' ? response : null, image },
   ];
   saveState();
   updateCustomCommands(registered);
-  res.json({ ok: true, command: customCommands.get(name) });
+  const command = customCommands.get(name);
+  res.json({ ok: true, command: {
+    name: command.name,
+    description: command.description,
+    action: command.action,
+    image: Boolean(command.image),
+  } });
 }));
 app.delete('/api/custom-commands/:name', requireAuth, action(async (req, res) => {
   if (!client?.isReady()) throw new Error('הבוט צריך להיות מחובר');

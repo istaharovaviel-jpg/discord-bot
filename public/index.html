@@ -11,8 +11,8 @@
     main{max-width:460px;margin:auto;padding:20px}
     h1{font-size:22px;margin:12px 0 18px}
     section{background:#23252b;border:1px solid #34363d;border-radius:14px;padding:16px;margin:12px 0}
-    input,textarea,button{width:100%;min-height:48px;border-radius:10px;border:1px solid #484b55;padding:12px;font:inherit}
-    input,textarea{background:#17181c;color:#fff;margin:8px 0}textarea{min-height:90px;resize:vertical}button{border:0;margin-top:8px;background:#5865f2;color:#fff;font-weight:700}
+    input,textarea,button,select{width:100%;min-height:48px;border-radius:10px;border:1px solid #484b55;padding:12px;font:inherit}
+    input,textarea,select{background:#17181c;color:#fff;margin:8px 0}textarea{min-height:90px;resize:vertical}button{border:0;margin-top:8px;background:#5865f2;color:#fff;font-weight:700}
     .stop{background:#ed4245}.secondary{background:#3a3d45}.status{display:flex;justify-content:space-between;gap:8px}
     #msg{min-height:24px;color:#f5c542}
     h2{font-size:18px;margin:0 0 8px}.hint{color:#aaa;font-size:14px;line-height:1.5}
@@ -51,11 +51,21 @@
       <section id="customCommands" class="custom-modal">
         <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
         <h2>יצירת פקודה</h2>
-        <p class="hint">אפשר לרשום את שם הפקודה בעברית או באנגלית (אותיות קטנות). תיאור הפעולה יכול להכיל 1–1,000 תווים.</p>
+        <p class="hint">בחרו שם, תיאור ומה יקרה כשמפעילים את הפקודה. אפשר לבחור שליחת הודעה/תמונה או אימות תפקיד.</p>
         <input id="commandName" maxlength="32" placeholder="שם הפקודה, למשל: ברכה או welcome" autocomplete="off">
-        <textarea id="commandInstruction" maxlength="1000" placeholder="תאר מה הפקודה תעשה (1–1,000 תווים). לדוגמה: תן למשתמש תפקיד אחרי אימות"></textarea>
+        <textarea id="commandDescription" maxlength="1000" placeholder="תיאור הפקודה (1–1,000 תווים)"></textarea>
         <p class="hint">הערה: Discord מציגה תיאור של עד 100 תווים; התיאור המלא נשמר בפאנל.</p>
-        <textarea id="commandResponse" maxlength="1900" placeholder="אופציונלי: תוכן קבוע שהפקודה תשלח (אם ריק, המשתמש יכתוב את ההודעה בעת הפעלת הפקודה)"></textarea>
+        <label for="commandAction">מה הפקודה תעשה כשמפעילים אותה?</label>
+        <select id="commandAction" onchange="updateCustomActionFields()">
+          <option value="reply">שליחת הודעה ותמונה</option>
+          <option value="verify">אימות עם תפקיד</option>
+        </select>
+        <div id="replySettings">
+          <textarea id="commandResponse" maxlength="1900" placeholder="ההודעה שהבוט ישלח מיד כשמפעילים את הפקודה"></textarea>
+        </div>
+        <label for="commandImage">תמונה מצורפת (PNG, JPG, GIF או WebP, עד 5MB)</label>
+        <input id="commandImage" type="file" accept="image/png,image/jpeg,image/gif,image/webp">
+        <p class="hint">בפקודת אימות, בוחרים את התפקיד בעת הפעלת הפקודה. אפשר לצרף תמונה גם להודעת האימות.</p>
         <button onclick="createCommand()">יצירת פקודה</button>
         <div id="commandList" aria-live="polite"></div>
       </section>
@@ -78,6 +88,9 @@
     function closeCustomCommand(){
       $('customCommands').classList.remove('open');
     }
+    function updateCustomActionFields(){
+      $('replySettings').hidden=$('commandAction').value==='verify';
+    }
     async function api(path,body,method='POST'){
       const options=body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:method==='GET'?{}:{method};
       const r=await fetch('/api/'+path,options);
@@ -93,7 +106,7 @@
         for(const command of commands){
           const item=document.createElement('div');item.className='command-item';
           const text=document.createElement('span');text.className='command-text';
-          text.textContent=`/${command.name} · ${command.description} (${command.action==='verify'?'אימות':'הודעה'})`;
+          text.textContent=`/${command.name} · ${command.description} (${command.action==='verify'?'אימות':'הודעה'}${command.image?' · תמונה':''})`;
           const remove=document.createElement('button');remove.className='command-delete';remove.textContent='מחיקה';
           remove.onclick=async()=>{
             if(!confirm(`למחוק את /${command.name}?`))return;
@@ -104,15 +117,33 @@
         }
       }catch(e){if(e.message!=='יש להתחבר')$('msg').textContent=e.message}
     }
+    async function readCommandImage(){
+      const file=$('commandImage').files[0];
+      if(!file)return null;
+      if(file.size>5*1024*1024)throw new Error('התמונה חייבת להיות עד 5MB.');
+      if(!['image/png','image/jpeg','image/gif','image/webp'].includes(file.type)){
+        throw new Error('אפשר להעלות תמונת PNG, JPG, GIF או WebP בלבד.');
+      }
+      const dataUrl=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result);
+        reader.onerror=()=>reject(new Error('לא הצלחנו לקרוא את התמונה.'));
+        reader.readAsDataURL(file);
+      });
+      return {name:file.name,mimeType:file.type,data:dataUrl.split(',')[1]};
+    }
     async function createCommand(){
       $('msg').textContent='יוצר ומסנכרן...';
       try{
+        const image=await readCommandImage();
         await api('custom-commands',{
           name:val('commandName').trim().toLowerCase(),
-          instruction:val('commandInstruction'),
+          description:val('commandDescription'),
+          action:val('commandAction'),
           response:val('commandResponse'),
+          image,
         });
-        $('commandName').value='';$('commandInstruction').value='';$('commandResponse').value='';
+        $('commandName').value='';$('commandDescription').value='';$('commandResponse').value='';$('commandImage').value='';
         $('msg').textContent='הפקודה נשמרה. ייתכן ש-Discord יציג אותה אחרי זמן קצר.';
         await loadCustomCommands();
       }catch(e){$('msg').textContent=e.message}

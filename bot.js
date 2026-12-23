@@ -495,7 +495,12 @@ async function onCommand(i) {
   if (custom) {
     if (custom.action === 'reply') {
       const content = custom.response || i.options.getString('הודעה');
-      return i.reply({ content, allowedMentions: quiet });
+      const payload = { allowedMentions: quiet };
+      if (content) payload.content = content;
+      if (custom.image) {
+        payload.files = [new AttachmentBuilder(Buffer.from(custom.image.data, 'base64'), { name: custom.image.name })];
+      }
+      return i.reply(payload);
     }
     if (custom.action === 'verify') {
       if (!i.memberPermissions.has(P.Administrator)) return secret(i, 'רק מנהל יכול להגדיר הודעת אימות.');
@@ -511,11 +516,17 @@ async function onCommand(i) {
       if (!botMember.permissions.has(P.ManageRoles) || botMember.roles.highest.comparePositionTo(role) <= 0) {
         return secret(i, 'לבוט חסרה הרשאת Manage Roles או שהתפקיד שלו נמוך מדי.');
       }
-      await i.channel.send({
-        embeds: [embed(0x3ba55d, '✅ אימות וחוקי השרת', `${RULES}\n\nבלחיצה תקבלו את ${role}.`)],
+      const verificationEmbed = embed(0x3ba55d, '✅ אימות וחוקי השרת', `${RULES}\n\nבלחיצה תקבלו את ${role}.`);
+      const payload = {
+        embeds: [verificationEmbed],
         components: [row(button(`verify:${role.id}`, 'קראתי ואני מסכים, אמתו אותי', ButtonStyle.Success, '✅'))],
         allowedMentions: quiet,
-      });
+      };
+      if (custom.image) {
+        verificationEmbed.setImage(`attachment://${custom.image.name}`);
+        payload.files = [new AttachmentBuilder(Buffer.from(custom.image.data, 'base64'), { name: custom.image.name })];
+      }
+      await i.channel.send(payload);
       return secret(i, 'הודעת האימות נשלחה.');
     }
   }
