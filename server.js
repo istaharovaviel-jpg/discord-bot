@@ -4,10 +4,15 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
+const { Client, GatewayIntentBits, Events, PermissionFlagsBits: P } = require('discord.js');
 const {
-  Client, GatewayIntentBits, Events, ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  EmbedBuilder, MessageFlags, PermissionFlagsBits: P,
-} = require('discord.js');
+  attach: attachLegacyBot,
+  registerCommands: registerLegacyCommands,
+  redeem,
+  setAiKey,
+  setCustomCommands,
+  commands,
+} = require('./bot');
 
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch {}
 
@@ -43,16 +48,6 @@ function saveState() {
   fs.renameSync(tmp, STATE_FILE);
 }
 
-const commands = [
-  { name: 'פינג', description: 'בודק שהבוט מחובר', contexts: [0] },
-  { name: 'עזרה', description: 'מציג את פקודות הבוט', contexts: [0] },
-  { name: 'שרת', description: 'מציג מידע על השרת', contexts: [0] },
-  { name: 'נקה', description: 'מוחק הודעות', default_member_permissions: String(P.ManageMessages), contexts: [0],
-    options: [{ type: 4, name: 'כמות', description: 'מספר הודעות (1-100)', required: true, min_value: 1, max_value: 100 }] },
-  { name: 'אימות', description: 'שולח כפתור אימות שמעניק תפקיד', default_member_permissions: String(P.Administrator), contexts: [0],
-    options: [{ type: 8, name: 'תפקיד', description: 'התפקיד שיינתן אחרי אימות', required: true }] },
-];
-
 let client = null;
 let bot = { status: 'offline', tag: null, error: null };
 let noContent = false;
@@ -60,14 +55,19 @@ let customCommands = new Map();
 const builtInCommandNames = new Set(commands.map(command => command.name));
 
 async function registerCommands(c) {
+  const count = await registerLegacyCommands(c);
   const existing = await c.application.commands.fetch();
   const preserved = [...existing.values()]
     .filter(command => !builtInCommandNames.has(command.name))
     .map(command => command.toJSON());
-  const registered = await c.application.commands.set([...commands, ...preserved]);
+  const registered = await c.application.commands.set(preserved);
+  updateCustomCommands(registered);
+  return count;
+}
+
+function updateCustomCommands(registered) {
   customCommands = new Map();
   for (const command of registered.values()) {
-    if (builtInCommandNames.has(command.name)) continue;
     const option = command.options[0];
     if (option?.type === 8 && option.name === 'תפקיד') {
       customCommands.set(command.name, { name: command.name, description: command.description, action: 'verify' });
@@ -75,44 +75,11 @@ async function registerCommands(c) {
       customCommands.set(command.name, { name: command.name, description: command.description, action: 'reply' });
     }
   }
-  return c.guilds.cache.size;
-}
-
-function validateRole(guild, botMember, role) {
-  const riskyPermissions = [
-    P.Administrator, P.ManageGuild, P.ManageChannels, P.ManageRoles,
-    P.ManageMessages, P.BanMembers, P.KickMembers, P.ModerateMembers,
-  ];
-  if (role.managed || role.id === guild.id || role.permissions.any(riskyPermissions)) {
-    return 'בחר תפקיד רגיל ללא הרשאות ניהול.';
-  }
-  if (!botMember.permissions.has(P.ManageRoles) || botMember.roles.highest.comparePositionTo(role) <= 0) {
-    return 'לבוט חסרה הרשאת Manage Roles או שהתפקיד שלו נמוך מדי.';
-  }
-  return null;
-}
-
-async function publishVerification(i, role) {
-  const botMember = await i.guild.members.fetchMe();
-  const problem = validateRole(i.guild, botMember, role);
-  if (problem) return i.reply({ content: problem, flags: MessageFlags.Ephemeral });
-  const button = new ButtonBuilder()
-    .setCustomId(`verify:${role.id}`)
-    .setLabel('אימות')
-    .setStyle(ButtonStyle.Success);
-  const card = new EmbedBuilder()
-    .setColor(0x3ba55d)
-    .setTitle('✅ אימות וחוקי השרת')
-    .setDescription(`לחצו על הכפתור כדי לאשר את החוקים ולקבל את ${role}.`);
-  await i.channel.send({
-    embeds: [card],
-    components: [new ActionRowBuilder().addComponents(button)],
-    allowedMentions: { parse: [] },
-  });
-  return i.reply({ content: 'הודעת האימות נשלחה.', flags: MessageFlags.Ephemeral });
+  setCustomCommands([...customCommands.values()]);
 }
 
 function attachBot(c) {
+  attachLegacyBot(c);
   c.on(Events.ClientReady, () => {
     bot.status = 'connecting';
     bot.tag = c.user.tag;
@@ -121,74 +88,6 @@ function attachBot(c) {
       .then(n => console.log(`Commands registered in ${n} server(s)`))
       .catch(e => { bot.error = 'עדכון הפקודות נכשל: ' + e.message; console.error(e); })
       .finally(() => { bot.status = 'online'; });
-  });
-  c.on(Events.InteractionCreate, async i => {
-    try {
-      if (i.isButton() && i.customId.startsWith('verify:')) {
-        if (!i.inGuild()) {
-          return i.reply({ content: 'אפשר לבצע אימות רק בשרת.', flags: MessageFlags.Ephemeral });
-        }
-        await i.deferReply({ flags: MessageFlags.Ephemeral });
-        const roleId = i.customId.slice('verify:'.length);
-        const role = await i.guild.roles.fetch(roleId);
-        if (!role) {
-          return i.editReply('תפקיד האימות אינו זמין. בקשו ממנהל להגדיר אותו מחדש.');
-        }
-        const botMember = await i.guild.members.fetchMe();
-        const problem = validateRole(i.guild, botMember, role);
-        if (problem) {
-          return i.editReply(problem);
-        }
-        const member = await i.guild.members.fetch(i.user.id);
-        if (member.roles.cache.has(role.id)) return i.editReply('כבר אומתת ✅');
-        await member.roles.add(role, 'Member completed server verification');
-        return i.editReply(`אומתת בהצלחה! קיבלת את ${role}. ✅`);
-      }
-
-      if (!i.isChatInputCommand()) return;
-      if (i.commandName === 'פינג') {
-        await i.reply(`🏓 פונג! ${Math.round(c.ws.ping)}ms`);
-      } else if (i.commandName === 'עזרה') {
-        const allCommands = [
-          ...commands.map(({ name, description }) => ({ name, description })),
-          ...customCommands.values(),
-        ];
-        await i.reply({ content: allCommands.map(x => `**/${x.name}** — ${x.description}`).join('\n'), flags: 64 });
-      } else if (i.commandName === 'שרת') {
-        await i.reply(`👥 חברים: **${i.guild.memberCount}**\n🚀 שרת: **${i.guild.name}**`);
-      } else if (i.commandName === 'נקה') {
-        if (!i.memberPermissions.has('8192')) return i.reply({ content: 'אין לך הרשאה לנקות הודעות.', flags: 64 });
-        const amount = i.options.getInteger('כמות');
-        await i.deferReply({ flags: 64 });
-        const deleted = await i.channel.bulkDelete(amount, true);
-        await i.editReply(`🧹 נמחקו ${deleted.size} הודעות.`);
-      } else if (i.commandName === 'אימות') {
-        if (!i.memberPermissions?.has(P.Administrator)) {
-          return i.reply({ content: 'רק מנהל יכול להגדיר הודעת אימות.', flags: MessageFlags.Ephemeral });
-        }
-        const role = i.options.getRole('תפקיד');
-        await publishVerification(i, role);
-      } else {
-        const custom = customCommands.get(i.commandName);
-        if (custom?.action === 'verify') {
-          if (!i.memberPermissions?.has(P.Administrator)) {
-            return i.reply({ content: 'רק מנהל יכול להגדיר הודעת אימות.', flags: MessageFlags.Ephemeral });
-          }
-          await publishVerification(i, i.options.getRole('תפקיד'));
-        } else if (custom?.action === 'reply') {
-          await i.reply({
-            content: i.options.getString('הודעה'),
-            allowedMentions: { parse: [] },
-          });
-        }
-      }
-    } catch (e) {
-      console.error('Interaction error:', e);
-      if (i.isRepliable()) {
-        const reply = { content: 'משהו השתבש. בדקו את הרשאות הבוט ונסו שוב.', flags: MessageFlags.Ephemeral };
-        await (i.deferred || i.replied ? i.followUp(reply) : i.reply(reply)).catch(() => {});
-      }
-    }
   });
   c.on(Events.Error, e => console.error('Discord error:', e.message));
 }
@@ -200,6 +99,7 @@ async function startBot() {
   const c = new Client({
     intents: [
       GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildMessages,
       ...(noContent ? [] : [GatewayIntentBits.MessageContent]),
     ],
@@ -215,6 +115,10 @@ async function startBot() {
     bot.error = /disallowed intents/i.test(err.message)
       ? 'הפעילו את Server Members Intent ו-Message Content Intent בפורטל של דיסקורד.'
       : 'התחברות נכשלה: ' + err.message;
+    if (/disallowed intents/i.test(err.message) && !noContent) {
+      noContent = true;
+      return startBot();
+    }
     throw err;
   }
   return bot;
@@ -230,6 +134,7 @@ async function stopBot() {
 
 const app = express();
 app.disable('x-powered-by');
+if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
 app.use(express.json({ limit: '10kb' }));
 app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
@@ -287,7 +192,8 @@ app.post('/api/login', (req, res) => {
   attempts.delete(ip);
   const sid = crypto.randomBytes(32).toString('hex');
   sessions.set(sid, Date.now() + 7 * 24 * 60 * 60 * 1000);
-  res.setHeader('Set-Cookie', `sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${req.secure ? '; Secure' : ''}`);
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader('Set-Cookie', `sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${secure ? '; Secure' : ''}`);
   res.json({ ok: true });
 });
 app.post('/api/logout', (req, res) => {
@@ -339,6 +245,25 @@ app.post('/api/commands', requireAuth, action(async (req, res) => {
   res.json({ ok: true, count });
 }));
 
+const redeemTries = new Map();
+app.post('/api/redeem', async (req, res) => {
+  const now = Date.now();
+  let attempt = redeemTries.get(req.ip);
+  if (!attempt || attempt.until < now) {
+    redeemTries.set(req.ip, attempt = { count: 0, until: now + 15 * 60 * 1000 });
+  }
+  if (++attempt.count > 5) return res.status(429).send('limit');
+  const { code, pc } = req.body || {};
+  const who = String(pc || '?').replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 40);
+  try {
+    const result = await redeem(client, String(code || '').trim(), who);
+    return res.status({ ok: 200, wrong: 401, unavailable: 503 }[result]).send(result);
+  } catch (e) {
+    console.error('Redeem failed:', e.message);
+    return res.status(503).send('unavailable');
+  }
+});
+
 app.get('/api/custom-commands', requireAuth, (req, res) => {
   res.json({ commands: [...customCommands.values()] });
 });
@@ -366,7 +291,7 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
   const preserved = [...existing.values()]
     .filter(command => !builtInCommandNames.has(command.name))
     .map(command => command.toJSON());
-  if (commands.length + preserved.length >= 100) throw new Error('הגעת למגבלת 100 פקודות של Discord.');
+  if (preserved.length >= 100) throw new Error('הגעת למגבלת 100 פקודות של Discord.');
   const custom = actionType === 'verify'
     ? {
       name, description, contexts: [0], default_member_permissions: String(P.Administrator),
@@ -376,17 +301,8 @@ app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
       name, description, contexts: [0],
       options: [{ type: 3, name: 'הודעה', description: 'הטקסט שיישלח', required: true, max_length: 1900 }],
     };
-  const registered = await client.application.commands.set([...commands, ...preserved, custom]);
-  customCommands = new Map();
-  for (const command of registered.values()) {
-    if (builtInCommandNames.has(command.name)) continue;
-    const option = command.options[0];
-    if (option?.type === 8 && option.name === 'תפקיד') {
-      customCommands.set(command.name, { name: command.name, description: command.description, action: 'verify' });
-    } else if (option?.type === 3 && option.name === 'הודעה') {
-      customCommands.set(command.name, { name: command.name, description: command.description, action: 'reply' });
-    }
-  }
+  const registered = await client.application.commands.set([...preserved, custom]);
+  updateCustomCommands(registered);
   res.json({ ok: true, command: customCommands.get(name) });
 }));
 app.delete('/api/custom-commands/:name', requireAuth, action(async (req, res) => {
@@ -397,19 +313,17 @@ app.delete('/api/custom-commands/:name', requireAuth, action(async (req, res) =>
   const preserved = [...existing.values()]
     .filter(command => !builtInCommandNames.has(command.name) && command.name !== name)
     .map(command => command.toJSON());
-  const registered = await client.application.commands.set([...commands, ...preserved]);
-  customCommands = new Map();
-  for (const command of registered.values()) {
-    if (builtInCommandNames.has(command.name)) continue;
-    const option = command.options[0];
-    if (option?.type === 8 && option.name === 'תפקיד') {
-      customCommands.set(command.name, { name: command.name, description: command.description, action: 'verify' });
-    } else if (option?.type === 3 && option.name === 'הודעה') {
-      customCommands.set(command.name, { name: command.name, description: command.description, action: 'reply' });
-    }
-  }
+  const registered = await client.application.commands.set(preserved);
+  updateCustomCommands(registered);
   res.json({ ok: true });
 }));
+
+app.post('/api/ai-key', requireAuth, (req, res) => {
+  const key = String(req.body.key || '').trim();
+  if (key.length < 20 || /\s/.test(key)) return res.status(400).json({ error: 'זה לא נראה כמו מפתח Gemini.' });
+  setAiKey(key);
+  res.json({ ok: true });
+});
 
 app.get('/health', (req, res) => res.json({ ok: true }));
 app.use(express.static(path.join(__dirname, 'public')));

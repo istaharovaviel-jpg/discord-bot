@@ -47,6 +47,12 @@
         <button onclick="createCommand()">יצירת פקודה</button>
         <div id="commandList" aria-live="polite"></div>
       </section>
+      <section>
+        <h2>הגדרת AI</h2>
+        <p class="hint">הכנס מפתח Gemini כדי להפעיל את `/שאל` ואת צ׳אט ה-AI.</p>
+        <input id="geminiKey" type="password" placeholder="מפתח Gemini" autocomplete="off">
+        <button class="secondary" onclick="saveGeminiKey()">שמירת מפתח AI</button>
+      </section>
     </div>
   </main>
   <script>
@@ -86,6 +92,14 @@
         $('commandName').value='';$('commandInstruction').value='';
         $('msg').textContent='הפקודה נשמרה. ייתכן ש-Discord יציג אותה אחרי זמן קצר.';
         await loadCustomCommands();
+      }catch(e){$('msg').textContent=e.message}
+    }
+    async function saveGeminiKey(){
+      $('msg').textContent='שומר...';
+      try{
+        await api('ai-key',{key:val('geminiKey')});
+        $('geminiKey').value='';
+        $('msg').textContent='מפתח ה-AI נשמר.';
       }catch(e){$('msg').textContent=e.message}
     }
     async function refresh(){
