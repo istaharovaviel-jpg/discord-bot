@@ -355,61 +355,68 @@ async function askAI(messages, userId, onText = () => {}) {
   const profile = data.profiles[userId];
   const system = SYSTEM + (profile ? `\nפרטי המחשב שהפונה מסר (מידע בלבד): ${profile}` : '');
   const contents = messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-  // משתמשים במודל מהיר ובמחיר נמוך; מעבר לגיבוי רק כשבקשה אמיתית נכשלה.
-  const models = [
-    [process.env.GEMINI_MODEL || 'gemini-2.5-flash', null],
-    ['gemini-2.0-flash', null],
-  ];
-  let res;
+  const models = [...new Set([process.env.GEMINI_MODEL || 'gemini-2.5-flash', 'gemini-2.5-flash-lite'])];
   let failure;
-  for (const [model] of models) {
+  for (const model of models) {
     const abort = new AbortController();
-    const wait = setTimeout(() => abort.abort(), 8000);
-    const total = setTimeout(() => abort.abort(), 60000);
+    const timeout = setTimeout(() => abort.abort(), 30000);
     try {
-      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': aiKey() },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents,
           generationConfig: {
-            maxOutputTokens: 1200,
-            temperature: 0.7,
-            topP: 0.9,
-            responseMimeType: 'text/plain',
+            maxOutputTokens: 900,
+            temperature: 0.65,
           },
         }),
         signal: abort.signal,
       });
-      if (res.ok) break;
-      failure = new Error(`AI ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    } catch (e) {
-      failure = e;
+      if (!res.ok) {
+        const detail = (await res.text()).replace(/\s+/g, ' ').slice(0, 300);
+        throw new Error(`Gemini ${res.status} (${model}): ${detail}`);
+      }
+
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let text = '';
+      const consumeEvent = async (event) => {
+        const payload = event.split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trim())
+          .join('\n');
+        if (!payload || payload === '[DONE]') return;
+        const result = JSON.parse(payload);
+        const parts = result.candidates?.[0]?.content?.parts || [];
+        const chunk = parts.filter((part) => part.text && !part.thought)
+          .map((part) => part.text).join('');
+        if (chunk) {
+          text += chunk;
+          await onText(text);
+        }
+      };
+
+      for await (const chunk of res.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        const events = buffer.split(/\r?\n\r?\n/);
+        buffer = events.pop() || '';
+        for (const event of events) await consumeEvent(event);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) await consumeEvent(buffer);
+      text = text.trim();
+      if (!text) throw new Error(`Gemini ${model} returned no text.`);
+      return text;
+    } catch (error) {
+      failure = error;
+      console.error('AI request failed:', error.message);
     } finally {
-      clearTimeout(wait);
-      clearTimeout(total);
+      clearTimeout(timeout);
     }
-    console.error(model, failure.message);
   }
-  if (!res?.ok) throw failure;
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let text = '';
-  for await (const chunk of res.body) {
-    buffer += decoder.decode(chunk, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop();
-    for (const line of lines) {
-      if (!line.startsWith('data:')) continue;
-      const parts = JSON.parse(line.slice(5)).candidates?.[0]?.content?.parts || [];
-      text += parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('');
-    }
-    if (text) await onText(text);
-  }
-  text = text.trim();
-  if (!text) throw new Error('AI returned no text');
-  return text;
+  throw failure || new Error('AI request failed.');
 }
 
 // שולח הודעה אחת ומעדכן אותה תוך כדי כתיבה (לא יותר מפעם בשנייה וחצי)
@@ -459,7 +466,7 @@ async function answer(message) {
     history.set(message.channelId, [...(history.get(message.channelId) || []), messages.at(-1), { role: 'assistant', content: text }].slice(-20));
   } catch (e) {
     console.error(e.message);
-    await out.fail('לא הצלחתי לענות כרגע, נסו שוב בעוד רגע.');
+    await out.fail('צ׳אט ה-AI לא הצליח לקבל תשובה. בדקו שמפתח Gemini בפאנל תקין; פרטי השגיאה נמצאים ביומן של Render.');
   }
 }
 
@@ -677,7 +684,7 @@ async function handleAstraGuard(message) {
     return;
   }
   astraWarnings.set(key, now);
-  await message.reply({ content: 'שים לב איך אתה מדבר על ASTRA יא בן שרמוטה', allowedMentions: quiet });
+  await message.reply({ content: 'שים לב איך אתה מדבר על ASTRA 🤖', allowedMentions: quiet });
 }
 
 async function onMessage(message) {
@@ -962,7 +969,7 @@ async function onCommand(i) {
       await out.finish(await askAI([{ role: 'user', content: `${i.user.displayName}: ${i.options.getString('שאלה')}` }], i.user.id, out.update));
     } catch (e) {
       console.error(e.message);
-      await out.fail('לא הצלחתי לענות כרגע, נסו שוב בעוד רגע.');
+      await out.fail('צ׳אט ה-AI לא הצליח לקבל תשובה. בדקו שמפתח Gemini בפאנל תקין; פרטי השגיאה נמצאים ביומן של Render.');
     }
   } else if (name === 'אפס-שיחה') {
     history.delete(i.channelId);
