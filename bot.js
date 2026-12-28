@@ -23,7 +23,7 @@ const BOT_CREATOR = 'אביאל (aviel0362)';
 const DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const FILE = path.join(DIR, 'bot-data.json');
 let data = {
-  welcome: {}, aiChannels: {}, giveaways: {}, ticketCount: 0,
+  welcome: {}, goodbye: {}, aiChannels: {}, giveaways: {}, ticketCount: 0,
   verifyLog: {}, ticketLog: {}, tickets: {}, lastGiveaway: {},
   stats: { verified: 0, ticketsOpened: 0, ticketsClosed: 0, giveaways: 0 },
   geminiKey: null, redeemCode: null, codeChannel: null,
@@ -53,9 +53,11 @@ const commands = [
   cmd('אימות-ידני', 'מאמת משתמש ידנית ונותן לו רול מאומת', P.ManageGuild, [
     { type: 6, name: 'משתמש', description: 'את מי לאמת', required: true },
   ]),
-  cmd('ברוכים-הבאים', 'הודעות ברוך הבא ועזיבה יישלחו בצ׳אט הזה'),
-  cmd('שלום', 'הודעות ברוך הבא ופרידה יישלחו בחדר הזה'),
-  cmd('בדיקת-שלום', 'מציג דוגמה של הודעת ברוך הבא'),
+  cmd('ברוכים-הבאים', 'הודעות כניסה לשרת יישלחו בצ׳אט הזה'),
+  cmd('שלום', 'הודעות כניסה לשרת יישלחו בחדר הזה'),
+  cmd('בדיקת-שלום', 'מציג דוגמה של הודעת כניסה'),
+  cmd('פרידה', 'הודעות עזיבת השרת יישלחו בצ׳אט הזה'),
+  cmd('בדיקת-פרידה', 'מציג דוגמה של הודעת עזיבה'),
   cmd('טיקטים', 'שולח את פאנל הטיקטים עם רשימה נפתחת'),
   cmd('לוג-טיקטים', 'לוג הטיקטים ותמלולי סגירה יישלחו בצ׳אט הזה'),
   cmd('הוסף', 'מוסיף משתמש לטיקט הנוכחי', P.ManageChannels, [
@@ -267,7 +269,7 @@ async function onMemberJoin(member) {
       ? `\n\n🎊 הגענו ל-**${member.guild.memberCount}** חברים בשרת!`
       : '';
     const e = embed(0x57f287, `ברוך הבא ל-${member.guild.name}! 👋`,
-      `היי <@${member.id}>, שמחים שהצטרפת אלינו! 🎉\nאל תשכח לעבור אימות כדי לקבל גישה מלאה לשרת.${milestone}`)
+      `היי <@${member.id}>, שמחים שהצטרפת אלינו! 🎉\nתרגיש בבית, ותיהנה בשרת.${milestone}`)
       .setThumbnail(member.displayAvatarURL({ size: 256 }))
       .addFields(
         { name: '👥 אתה חבר מספר', value: String(member.guild.memberCount), inline: true },
@@ -277,7 +279,6 @@ async function onMemberJoin(member) {
       content: `<@${member.id}>`,
       embeds: [e],
       components: [row(
-        button('verify', 'אימות', ButtonStyle.Success, '✅'),
         button('welcome_ticket', 'פתיחת טיקט', ButtonStyle.Primary, '🎫'),
       )],
     });
@@ -288,7 +289,9 @@ async function onMemberJoin(member) {
 
 async function onMemberLeave(member) {
   try {
-    const id = data.welcome[member.guild.id];
+    const configured = data.goodbye?.[member.guild.id];
+    if (configured === 'off') return;
+    const id = configured || data.welcome[member.guild.id];
     if (!id) return;
     const channel = await member.guild.channels.fetch(id).catch(() => null);
     if (!channel?.isTextBased()) return;
@@ -1037,7 +1040,7 @@ async function onCustomButton(i) {
 /* ---------- פקודות ---------- */
 
 const HELP_CATEGORIES = [
-  ['✅ אימות וברוכים הבאים', ['אימות', 'לוג-אימות', 'אימות-ידני', 'ברוכים-הבאים', 'שלום', 'בדיקת-שלום']],
+  ['✅ אימות וברוכים הבאים', ['אימות', 'לוג-אימות', 'אימות-ידני', 'ברוכים-הבאים', 'שלום', 'בדיקת-שלום', 'פרידה', 'בדיקת-פרידה']],
   ['🎫 טיקטים', ['טיקטים', 'לוג-טיקטים', 'הוסף', 'הסר', 'סגור']],
   ['🎉 הגרלות וכיף', ['הגרלה', 'הגרלה-חוזרת', 'סקר', 'תזכורת']],
   ['🤖 AI', ['צאט-ai', 'שאל', 'אפס-שיחה']],
@@ -1213,15 +1216,31 @@ async function onCommand(i) {
   }
   if (name === 'ברוכים-הבאים' || name === 'שלום') {
     if (data.welcome[i.guildId] === i.channelId) {
-      return secret(i, 'הודעות ברוך הבא ועזיבה כבר נשלחות בצ׳אט הזה 👋');
+      return secret(i, 'הודעות כניסה כבר נשלחות בצ׳אט הזה 👋 לעזיבה יש פקודה נפרדת: /פרידה');
     }
     data.welcome[i.guildId] = i.channelId;
     save();
-    return secret(i, 'הודעות ברוך הבא ועזיבה יישלחו בצ׳אט הזה 👋');
+    return secret(i, 'הודעות כניסה יישלחו בצ׳אט הזה 👋 לעזיבה יש פקודה נפרדת: /פרידה');
+  }
+  if (name === 'פרידה') {
+    if (data.goodbye[i.guildId] === i.channelId) {
+      data.goodbye[i.guildId] = 'off';
+      save();
+      return secret(i, 'הודעות עזיבה כובו. להפעלה מחדש הריצו /פרידה בערוץ שתרצו.');
+    }
+    data.goodbye[i.guildId] = i.channelId;
+    save();
+    return secret(i, 'הודעות עזיבה יישלחו בצ׳אט הזה 👋 שליחה חוזרת של הפקודה כאן מכבה אותן.');
+  }
+  if (name === 'בדיקת-פרידה') {
+    const e = embed(0xed4245, '👋 חבר עזב את השרת',
+      `**${i.user.tag}** עזב אותנו. נשארנו **${i.guild.memberCount}** חברים.\n\n_זו רק דוגמה — ככה תיראה הודעת עזיבה._`)
+      .setThumbnail(i.user.displayAvatarURL({ size: 128 }));
+    return i.reply({ embeds: [e], flags: MessageFlags.Ephemeral });
   }
   if (name === 'בדיקת-שלום') {
     const e = embed(0x57f287, `ברוך הבא ל-${i.guild.name}! 👋`,
-      `היי <@${i.user.id}>, שמחים שהצטרפת אלינו! 🎉\nאל תשכח לעבור אימות כדי לקבל גישה מלאה לשרת.\n\n_זו רק דוגמה — ככה תיראה הודעת ברוך הבא לחבר חדש._`)
+      `היי <@${i.user.id}>, שמחים שהצטרפת אלינו! 🎉\nתרגיש בבית, ותיהנה בשרת.\n\n_זו רק דוגמה — ככה תיראה הודעת כניסה לחבר חדש._`)
       .setThumbnail(i.user.displayAvatarURL({ size: 256 }))
       .addFields(
         { name: '👥 אתה חבר מספר', value: String(i.guild.memberCount), inline: true },
@@ -1230,7 +1249,6 @@ async function onCommand(i) {
     return i.reply({
       embeds: [e],
       components: [row(
-        button('verify', 'אימות', ButtonStyle.Success, '✅'),
         button('welcome_ticket', 'פתיחת טיקט', ButtonStyle.Primary, '🎫'),
       )],
       flags: MessageFlags.Ephemeral,
@@ -1335,7 +1353,7 @@ async function registerCommands(client) {
 // התאמה לנתונים מהגרסה הקודמת, כדי שהגדרות קיימות לא ילכו לאיבוד
 (function normalizeData() {
   let changed = false;
-  for (const key of ['welcome', 'aiChannels', 'giveaways', 'verifyLog', 'ticketLog', 'tickets', 'lastGiveaway']) {
+  for (const key of ['welcome', 'goodbye', 'aiChannels', 'giveaways', 'verifyLog', 'ticketLog', 'tickets', 'lastGiveaway']) {
     if (!data[key] || typeof data[key] !== 'object' || Array.isArray(data[key])) {
       data[key] = {};
       changed = true;
