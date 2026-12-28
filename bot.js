@@ -787,6 +787,25 @@ async function groqChat({ system, messages, models, maxTokens = 600, temperature
       clearTimeout(timeout);
     }
   }
+  // המודלים הקבועים אולי הוחלפו — מגלים מה זמין למפתח ומנסים שוב פעם אחת
+  if (!groqChat._discovering) {
+    try {
+      groqChat._discovering = true;
+      const list = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { authorization: `Bearer ${key}` },
+      });
+      if (list.ok) {
+        const ids = ((await list.json()).data || []).map((m) => m.id)
+          .filter((id) => !/whisper|guard|orpheus|safeguard|tts|embed/i.test(id))
+          .filter((id) => !models.includes(id));
+        if (ids.length) return await groqChat({ system, messages, models: ids, maxTokens, temperature, json });
+      }
+    } catch (e) {
+      console.error('Groq model discovery failed:', e.message);
+    } finally {
+      groqChat._discovering = false;
+    }
+  }
   throw failure || new Error('AI request failed.');
 }
 
@@ -806,7 +825,7 @@ async function draftCustomCommand(prompt, currentDraft) {
   const { text } = await groqChat({
     system,
     messages: [{ role: 'user', content: JSON.stringify({ request: prompt, currentDraft }) }],
-    models: [...new Set([process.env.GROQ_MODEL?.trim(), 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'].filter(Boolean))],
+    models: [...new Set([process.env.GROQ_MODEL?.trim(), 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'].filter(Boolean))],
     maxTokens: 1800, temperature: 0.2, json: true,
   });
   return JSON.parse(text);
@@ -827,7 +846,7 @@ let workingModel = null; // המודל האחרון שעבד — מתחילים 
 async function askAI(messages) {
   const models = [...new Set([
     process.env.GROQ_MODEL?.trim(), workingModel,
-    'llama-3.1-8b-instant', 'llama-3.3-70b-versatile',
+    'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b',
   ].filter(Boolean))];
   const { text, model } = await groqChat({
     system: SYSTEM,
