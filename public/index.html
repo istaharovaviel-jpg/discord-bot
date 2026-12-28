@@ -91,6 +91,7 @@
       <section>
         <h2>הגדרת AI</h2>
         <p class="hint">הכנס מפתח Gemini כדי להפעיל את `/שאל` ואת צ׳אט ה-AI. חייבים לשמור את המפתח לפני שמירת פקודות.</p>
+        <p id="aiKeyStatus" class="hint">בודק אם נשמר מפתח...</p>
         <input id="geminiKey" type="password" placeholder="מפתח Gemini" autocomplete="off">
         <button class="secondary" onclick="saveGeminiKey()">שמירת מפתח AI</button>
       </section>
@@ -103,6 +104,9 @@
       $('commandsButton').disabled=!hasAiKey;
       $('createCommandButton').disabled=!hasAiKey;
       $('keyGateHint').hidden=hasAiKey;
+      $('aiKeyStatus').textContent=hasAiKey
+        ? '✅ מפתח Gemini שמור. אפשר לשמור פקודות.'
+        : '⚠️ עוד לא נשמר מפתח Gemini. שמרו מפתח כדי לפתוח את שמירת הפקודות.';
     }
     function requireKeyFirst(){
       if(hasAiKey)return true;
@@ -277,10 +281,13 @@
     async function saveGeminiKey(){
       $('msg').textContent='שומר...';
       try{
-        await api('ai-key',{key:val('geminiKey')});
+        const saved=await api('ai-key',{key:val('geminiKey')});
         $('geminiKey').value='';
-        hasAiKey=true;updateKeyGate();
-        $('msg').textContent='מפתח ה-AI נשמר. עכשיו אפשר לשמור פקודות.';
+        hasAiKey=Boolean(saved.hasAiKey);updateKeyGate();
+        $('msg').textContent=hasAiKey
+          ? 'מפתח ה-AI נשמר. עכשיו אפשר לשמור פקודות.'
+          : 'המפתח לא נשמר. נסו שוב.';
+        await refresh();
       }catch(e){$('msg').textContent=e.message}
     }
     async function refresh(){

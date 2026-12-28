@@ -71,8 +71,11 @@ const commands = [
     { type: 3, name: 'שם', description: 'שם ההגרלה', required: true, max_length: 100 },
     { type: 3, name: 'פרס', description: 'במה זוכים', required: true, max_length: 200 },
     { type: 4, name: 'זוכים', description: 'כמה אנשים יכולים לזכות', required: true, min_value: 1, max_value: 50 },
-    { type: 4, name: 'דקות', description: 'בעוד כמה דקות ההגרלה נגמרת', required: true, min_value: 1, max_value: 10080 },
     { type: 7, name: 'ערוץ', description: 'באיזה צ׳אט לשלוח את ההגרלה', required: true, channel_types: [ChannelType.GuildText] },
+    { type: 4, name: 'ימים', description: 'כמה ימים ההגרלה פתוחה', required: false, min_value: 0, max_value: 7 },
+    { type: 4, name: 'שעות', description: 'כמה שעות ההגרלה פתוחה', required: false, min_value: 0, max_value: 23 },
+    { type: 4, name: 'דקות', description: 'כמה דקות ההגרלה פתוחה', required: false, min_value: 0, max_value: 59 },
+    { type: 4, name: 'שניות', description: 'כמה שניות ההגרלה פתוחה', required: false, min_value: 0, max_value: 59 },
     { type: 3, name: 'תיאור', description: 'תיאור נוסף להגרלה', required: false, max_length: 500 },
     { type: 8, name: 'רול-נדרש', description: 'רק בעלי הרול הזה יכולים להשתתף', required: false },
   ]),
@@ -602,11 +605,33 @@ function scheduleGiveaway(client, messageId) {
   }, delay));
 }
 
+function formatDuration(totalSeconds) {
+  const parts = [];
+  const units = [[86400, 'יום', 'ימים'], [3600, 'שעה', 'שעות'], [60, 'דקה', 'דקות'], [1, 'שנייה', 'שניות']];
+  let left = totalSeconds;
+  for (const [size, one, many] of units) {
+    const amount = Math.floor(left / size);
+    if (amount) parts.push(`${amount} ${amount === 1 ? one : many}`);
+    left -= amount * size;
+  }
+  return parts.join(', ') || '0 שניות';
+}
+
 async function startGiveaway(i) {
   const name = i.options.getString('שם', true);
   const prize = i.options.getString('פרס', true);
   const winnerCount = i.options.getInteger('זוכים', true);
-  const minutes = i.options.getInteger('דקות', true);
+  const days = i.options.getInteger('ימים') || 0;
+  const hours = i.options.getInteger('שעות') || 0;
+  const minutes = i.options.getInteger('דקות') || 0;
+  const seconds = i.options.getInteger('שניות') || 0;
+  const totalSeconds = days * 86400 + hours * 3600 + minutes * 60 + seconds;
+  if (totalSeconds < 1) {
+    return secret(i, 'בחרו כמה זמן ההגרלה פתוחה: ימים, שעות, דקות או שניות (אפשר לשלב).');
+  }
+  if (totalSeconds > 7 * 86400) {
+    return secret(i, 'הגרלה יכולה להיות פתוחה עד 7 ימים.');
+  }
   const channel = i.options.getChannel('ערוץ', true);
   const description = i.options.getString('תיאור') || null;
   const requiredRole = i.options.getRole ? i.options.getRole('רול-נדרש') : null;
@@ -620,7 +645,7 @@ async function startGiveaway(i) {
     name,
     prize,
     winnerCount,
-    endsAt: Date.now() + minutes * 60 * 1000,
+    endsAt: Date.now() + totalSeconds * 1000,
     hostId: i.user.id,
     description,
     roleId: requiredRole?.id || null,
@@ -637,7 +662,7 @@ async function startGiveaway(i) {
   bumpStat('giveaways');
   save();
   scheduleGiveaway(i.client, message.id);
-  await i.editReply(`ההגרלה **${name}** נפתחה ב<#${channel.id}> ותסתיים בעוד ${minutes} דקות 🎉`);
+  await i.editReply(`ההגרלה **${name}** נפתחה ב<#${channel.id}> ותסתיים בעוד ${formatDuration(totalSeconds)} 🎉`);
 }
 
 async function onGiveawayButton(i) {

@@ -431,7 +431,7 @@ app.post('/api/ai-key', requireAuth, (req, res) => {
   const key = String(req.body.key || '').trim();
   if (key.length < 20 || /\s/.test(key)) return res.status(400).json({ error: 'זה לא נראה כמו מפתח Gemini.' });
   setAiKey(key);
-  res.json({ ok: true });
+  res.json({ ok: true, hasAiKey: hasAiKey() });
 });
 
 function normalizeAIDraft(value) {
