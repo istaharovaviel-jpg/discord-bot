@@ -1,7 +1,8 @@
 'use strict';
 /*
  * IL CITY - Official bot
- * פקודות: /אימות /ברוכים-הבאים /טיקטים /הגרלה /צאט-ai /עזרה
+ * פקודות: אימות ולוג אימות, ברוכים-הבאים, טיקטים ולוג טיקטים, הגרלות, צ׳אט AI ועוד
+ * /עזרה מציג את הרשימה המלאה
  * מודול לשרת הפאנל (server.js) — לא מריץ Client בעצמו
  */
 
@@ -21,7 +22,12 @@ const BOT_CREATOR = 'אביאל (aviel0362)';
 
 const DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const FILE = path.join(DIR, 'bot-data.json');
-let data = { welcome: {}, aiChannels: {}, giveaways: {}, ticketCount: 0, geminiKey: null, redeemCode: null, codeChannel: null };
+let data = {
+  welcome: {}, aiChannels: {}, giveaways: {}, ticketCount: 0,
+  verifyLog: {}, ticketLog: {}, tickets: {}, lastGiveaway: {},
+  stats: { verified: 0, ticketsOpened: 0, ticketsClosed: 0, giveaways: 0 },
+  geminiKey: null, redeemCode: null, codeChannel: null,
+};
 try {
   data = { ...data, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) };
 } catch (e) {
@@ -43,17 +49,53 @@ const cmd = (name, description, perm = P.ManageGuild, options = []) =>
 
 const commands = [
   cmd('אימות', 'שולח פאנל אימות עם חוקי השרת וכפתור שנותן רול מאומת'),
-  cmd('ברוכים-הבאים', 'הודעות ברוך הבא יישלחו בצ׳אט הזה'),
+  cmd('לוג-אימות', 'לוג האימותים יישלח בצ׳אט הזה'),
+  cmd('אימות-ידני', 'מאמת משתמש ידנית ונותן לו רול מאומת', P.ManageGuild, [
+    { type: 6, name: 'משתמש', description: 'את מי לאמת', required: true },
+  ]),
+  cmd('ברוכים-הבאים', 'הודעות ברוך הבא ועזיבה יישלחו בצ׳אט הזה'),
   cmd('טיקטים', 'שולח את פאנל הטיקטים עם רשימה נפתחת'),
+  cmd('לוג-טיקטים', 'לוג הטיקטים ותמלולי סגירה יישלחו בצ׳אט הזה'),
+  cmd('הוסף', 'מוסיף משתמש לטיקט הנוכחי', P.ManageChannels, [
+    { type: 6, name: 'משתמש', description: 'את מי להוסיף', required: true },
+  ]),
+  cmd('הסר', 'מסיר משתמש מהטיקט הנוכחי', P.ManageChannels, [
+    { type: 6, name: 'משתמש', description: 'את מי להסיר', required: true },
+  ]),
+  cmd('סגור', 'סוגר את הטיקט הנוכחי ושולח תמלול ללוג', null),
   cmd('הגרלה', 'פותח הגרלה חדשה', P.ManageGuild, [
     { type: 3, name: 'שם', description: 'שם ההגרלה', required: true, max_length: 100 },
     { type: 3, name: 'פרס', description: 'במה זוכים', required: true, max_length: 200 },
     { type: 4, name: 'זוכים', description: 'כמה אנשים יכולים לזכות', required: true, min_value: 1, max_value: 50 },
     { type: 4, name: 'דקות', description: 'בעוד כמה דקות ההגרלה נגמרת', required: true, min_value: 1, max_value: 10080 },
     { type: 7, name: 'ערוץ', description: 'באיזה צ׳אט לשלוח את ההגרלה', required: true, channel_types: [ChannelType.GuildText] },
+    { type: 3, name: 'תיאור', description: 'תיאור נוסף להגרלה', required: false, max_length: 500 },
+    { type: 8, name: 'רול-נדרש', description: 'רק בעלי הרול הזה יכולים להשתתף', required: false },
   ]),
+  cmd('הגרלה-חוזרת', 'מגריל זוכים חדשים מההגרלה האחרונה'),
   cmd('צאט-ai', 'מפעיל או מכבה צ׳אט AI בצ׳אט הזה — הבוט עונה על כל הודעה'),
+  cmd('שאל', 'שאלה ל-AI, התשובה גלויה רק לך', null, [
+    { type: 3, name: 'שאלה', description: 'מה לשאול', required: true, max_length: 1500 },
+  ]),
+  cmd('אפס-שיחה', 'מוחק את זיכרון ה-AI בצ׳אט הזה', P.ManageMessages),
   cmd('עזרה', 'רשימת הפקודות', null),
+  cmd('פינג', 'בודק שהבוט חי ומה זמן התגובה', null),
+  cmd('שרת', 'מידע על השרת', null),
+  cmd('סטטיסטיקות', 'סטטיסטיקות הבוט והשרת', null),
+  cmd('סקר', 'סקר עם הצבעה בריאקציות', P.ManageGuild, [
+    { type: 3, name: 'שאלה', description: 'על מה מצביעים', required: true, max_length: 250 },
+  ]),
+  cmd('הכרזה', 'שולח הכרזה מעוצבת בצ׳אט הזה', P.ManageGuild, [
+    { type: 3, name: 'כותרת', description: 'כותרת ההכרזה', required: true, max_length: 200 },
+    { type: 3, name: 'תוכן', description: 'תוכן ההכרזה (\\n לשורה חדשה)', required: true, max_length: 2000 },
+  ]),
+  cmd('נקה', 'מוחק הודעות אחרונות בצ׳אט', P.ManageMessages, [
+    { type: 4, name: 'כמות', description: '1 עד 100', required: true, min_value: 1, max_value: 100 },
+  ]),
+  cmd('תזכורת', 'תזכורת בהודעה פרטית', null, [
+    { type: 4, name: 'דקות', description: 'בעוד כמה דקות', required: true, min_value: 1, max_value: 1440 },
+    { type: 3, name: 'על-מה', description: 'מה להזכיר', required: true, max_length: 500 },
+  ]),
 ];
 
 /* ---------- עזרים ---------- */
@@ -67,6 +109,55 @@ const embed = (color, title, text) =>
 const secret = (i, content) => i.reply({ content, flags: MessageFlags.Ephemeral });
 const isAdmin = (i) => i.memberPermissions?.has(P.ManageGuild) || i.guild?.ownerId === i.user.id;
 const isStaff = (i) => i.memberPermissions?.has(P.ManageChannels) || i.memberPermissions?.has(P.Administrator) || i.guild?.ownerId === i.user.id;
+
+const bumpStat = (key) => {
+  data.stats = data.stats || {};
+  data.stats[key] = (data.stats[key] || 0) + 1;
+};
+const fmtDuration = (ms) => {
+  const minutes = Math.max(0, Math.round(ms / 60000));
+  if (minutes < 60) return `${minutes} דקות`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} שעות ו-${minutes % 60} דקות`;
+  return `${Math.floor(hours / 24)} ימים ו-${hours % 24} שעות`;
+};
+
+async function sendToLog(guild, channelId, payload) {
+  if (!guild || !channelId) return false;
+  try {
+    const channel = await guild.channels.fetch(channelId);
+    if (!channel?.isTextBased()) return false;
+    await channel.send(payload);
+    return true;
+  } catch (e) {
+    console.error('Send to log failed:', e.message);
+    return false;
+  }
+}
+
+async function logVerify(guild, user, member, role, by) {
+  const accountAgeDays = Math.floor((Date.now() - user.createdTimestamp) / 86400000);
+  const e = embed(0x3ba55d, '✅ משתמש אומת',
+    `<@${user.id}> עבר אימות וקיבל את הרול **${role?.name || VERIFY_ROLE}**.`)
+    .setThumbnail(user.displayAvatarURL({ size: 128 }))
+    .addFields(
+      { name: '👤 משתמש', value: `${user.tag}\n\`${user.id}\``, inline: true },
+      { name: '📅 החשבון נוצר', value: `<t:${Math.floor(user.createdTimestamp / 1000)}:R>`, inline: true },
+      { name: '🚪 הצטרף לשרת', value: member?.joinedTimestamp ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:R>` : 'לא ידוע', inline: true },
+      { name: '🛡️ אומת על ידי', value: by, inline: true },
+      { name: '📊 סך אומתו', value: String(data.stats?.verified || 0), inline: true },
+    );
+  if (accountAgeDays < 7) {
+    e.addFields({ name: '⚠️ שימו לב', value: `חשבון חדש — נוצר לפני ${accountAgeDays} ימים בלבד.` });
+  }
+  await sendToLog(guild, data.verifyLog[guild.id], { embeds: [e], allowedMentions: quiet });
+}
+
+async function logTicket(guild, title, text, color = 0x5865f2, files = null) {
+  const payload = { embeds: [embed(color, title, text)], allowedMentions: quiet };
+  if (files?.length) payload.files = files;
+  await sendToLog(guild, data.ticketLog[guild.id], payload);
+}
 
 /* ---------- אימות ---------- */
 
@@ -85,9 +176,13 @@ async function sendVerifyPanel(i) {
       '5️⃣ הקשיבו לצוות; החלטת צוות היא סופית.',
       '',
       'בלחיצה על הכפתור אתם מאשרים שקראתם את החוקים ומסכימים להם. 🎉',
+      '',
+      `✅ עד היום אומתו בשרת **${data.stats?.verified || 0}** חברים.`,
     ].join('\n'));
   await i.channel.send({ embeds: [panel], components: [row(button('verify', 'אימות', ButtonStyle.Success, '✅'))] });
-  await secret(i, 'פאנל האימות נשלח ✅');
+  await secret(i, data.verifyLog[i.guildId]
+    ? 'פאנל האימות נשלח ✅ לוג אימות פעיל.'
+    : 'פאנל האימות נשלח ✅ טיפ: הריצו /לוג-אימות בערוץ צוות כדי לקבל לוג של כל אימות.');
 }
 
 async function onVerifyButton(i) {
@@ -113,10 +208,44 @@ async function onVerifyButton(i) {
   }
   try {
     await i.member.roles.add(role);
+    bumpStat('verified');
+    save();
     await i.editReply(`אומתת בהצלחה ✅ ברוך הבא ל-${i.guild.name}!`);
+    await i.user.send(`✅ אומתת בהצלחה בשרת **${i.guild.name}**! ברוך הבא ל-IL CITY 🎉`).catch(() => {});
+    await logVerify(i.guild, i.user, i.member, role, 'כפתור אימות');
   } catch (e) {
     console.error('Add verify role failed:', e.message);
     await i.editReply('משהו השתבש במתן הרול. נסו שוב או פנו לצוות.');
+  }
+}
+
+async function manualVerify(i) {
+  const user = i.options.getUser('משתמש', true);
+  await i.deferReply({ flags: MessageFlags.Ephemeral });
+  const member = await i.guild.members.fetch(user.id).catch(() => null);
+  if (!member) return i.editReply('המשתמש הזה לא נמצא בשרת.');
+  const me = i.guild.members.me;
+  if (!me.permissions.has(P.ManageRoles)) return i.editReply('אין לי הרשאת Manage Roles.');
+  let role = i.guild.roles.cache.find((r) => r.name === VERIFY_ROLE);
+  if (!role) {
+    role = await i.guild.roles.create({ name: VERIFY_ROLE, color: 0x3ba55d, reason: 'רול אימות' })
+      .catch(() => null);
+    if (!role) return i.editReply('לא הצלחתי ליצור את רול המאומת.');
+  }
+  if (role.position >= me.roles.highest.position) {
+    return i.editReply('הרול "מאומת" נמצא מעל הרול שלי, הזיזו את הרול שלי מעליו.');
+  }
+  if (member.roles.cache.has(role.id)) return i.editReply(`<@${user.id}> כבר מאומת ✅`);
+  try {
+    await member.roles.add(role);
+    bumpStat('verified');
+    save();
+    await user.send(`✅ צוות **${i.guild.name}** אימת אותך ידנית. ברוך הבא! 🎉`).catch(() => {});
+    await logVerify(i.guild, user, member, role, `<@${i.user.id}> (ידני)`);
+    return i.editReply(`<@${user.id}> אומת ידנית ✅`);
+  } catch (e) {
+    console.error('Manual verify failed:', e.message);
+    return i.editReply('משהו השתבש במתן הרול.');
   }
 }
 
@@ -132,16 +261,41 @@ async function onMemberJoin(member) {
         (c) => c.type === ChannelType.GuildText && /welcome|ברוכים/i.test(c.name));
     }
     if (!channel) return;
+    const milestone = member.guild.memberCount % 50 === 0
+      ? `\n\n🎊 הגענו ל-**${member.guild.memberCount}** חברים בשרת!`
+      : '';
     const e = embed(0x57f287, `ברוך הבא ל-${member.guild.name}! 👋`,
-      `היי <@${member.id}>, שמחים שהצטרפת אלינו! 🎉\nאל תשכח לעבור אימות כדי לקבל גישה מלאה לשרת.`)
+      `היי <@${member.id}>, שמחים שהצטרפת אלינו! 🎉\nאל תשכח לעבור אימות כדי לקבל גישה מלאה לשרת.${milestone}`)
       .setThumbnail(member.displayAvatarURL({ size: 256 }))
       .addFields(
         { name: '👥 אתה חבר מספר', value: String(member.guild.memberCount), inline: true },
         { name: '📅 החשבון נוצר', value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`, inline: true },
       );
-    await channel.send({ content: `<@${member.id}>`, embeds: [e] });
+    await channel.send({
+      content: `<@${member.id}>`,
+      embeds: [e],
+      components: [row(
+        button('verify', 'אימות', ButtonStyle.Success, '✅'),
+        button('welcome_ticket', 'פתיחת טיקט', ButtonStyle.Primary, '🎫'),
+      )],
+    });
   } catch (e) {
     console.error('Welcome failed:', e.message);
+  }
+}
+
+async function onMemberLeave(member) {
+  try {
+    const id = data.welcome[member.guild.id];
+    if (!id) return;
+    const channel = await member.guild.channels.fetch(id).catch(() => null);
+    if (!channel?.isTextBased()) return;
+    const e = embed(0xed4245, '👋 חבר עזב את השרת',
+      `**${member.user.tag}** עזב אותנו. נשארנו **${member.guild.memberCount}** חברים.`)
+      .setThumbnail(member.displayAvatarURL({ size: 128 }));
+    await channel.send({ embeds: [e], allowedMentions: quiet });
+  } catch (e) {
+    console.error('Goodbye failed:', e.message);
   }
 }
 
@@ -176,9 +330,13 @@ async function sendTicketPanel(i) {
       ...Object.values(TYPES).map((t) => `${t.emoji} **${t.label}** — ${t.text}`),
       '',
       'טיקט אחד פתוח לכל נושא. בבקשה לא לפתוח טיקטים סתם 🙏',
+      '',
+      `🎫 טיקטים פתוחים כרגע: **${Object.values(data.tickets || {}).filter((t) => t.guildId === i.guildId).length}** · נפתחו עד היום: **${data.stats?.ticketsOpened || 0}**`,
     ].join('\n'));
   await i.channel.send({ embeds: [panel], components: [ticketMenu()] });
-  await secret(i, 'פאנל הטיקטים נשלח ✅');
+  await secret(i, data.ticketLog[i.guildId]
+    ? 'פאנל הטיקטים נשלח ✅ לוג טיקטים פעיל.'
+    : 'פאנל הטיקטים נשלח ✅ טיפ: הריצו /לוג-טיקטים בערוץ צוות כדי לקבל לוג ותמלולים.');
 }
 
 const ownerOf = (channel) => /^ticket:(\d+):(\w+)$/.exec(channel.topic || '')?.[1];
@@ -223,6 +381,11 @@ async function openTicket(i, type) {
       ],
     });
 
+    data.tickets[channel.id] = {
+      guildId: guild.id, ownerId: user.id, type, number, openedAt: Date.now(),
+    };
+    bumpStat('ticketsOpened');
+    save();
     const details = i.fields.getTextInputValue('text');
     await channel.send({
       content: `<@${user.id}>`,
@@ -237,6 +400,9 @@ async function openTicket(i, type) {
       components: [ticketButtons(false)],
     });
     await i.editReply(`הטיקט נפתח: <#${channel.id}>`);
+    await logTicket(guild, `🎫 טיקט #${number} נפתח`,
+      `${t.emoji} **${t.label}**\n👤 פתח: <@${user.id}>\n📍 חדר: <#${channel.id}>\n📝 פנייה: ${details.slice(0, 500)}`,
+      t.color);
   } catch (e) {
     console.error('Open ticket failed:', e.message);
     const msg = 'לא הצלחתי לפתוח טיקט. ודאו שיש לי הרשאת Manage Channels.';
@@ -264,6 +430,8 @@ async function addUserToTicket(i, announce) {
     ViewChannel: true, SendMessages: true, ReadMessageHistory: true, AttachFiles: true,
   });
   await i.reply({ embeds: [embed(0x5865f2, announce.title, announce.text(member))] });
+  await logTicket(i.guild, announce.title,
+    `${announce.text(member)}\n📍 חדר: <#${i.channel.id}>`);
 }
 
 async function onTicketButton(i) {
@@ -276,6 +444,12 @@ async function onTicketButton(i) {
     await i.deferUpdate();
     await i.editReply({ components: [ticketButtons(true)] });
     await i.followUp({ embeds: [embed(0x3ba55d, '🙋 הטיקט בטיפול', `<@${i.user.id}> לקח את הטיקט.`)] });
+    if (data.tickets[i.channel.id]) {
+      data.tickets[i.channel.id].claimedBy = i.user.id;
+      save();
+    }
+    await logTicket(i.guild, '🙋 טיקט נלקח לטיפול',
+      `<@${i.user.id}> לקח את הטיקט <#${i.channel.id}>.`, 0x3ba55d);
   } else if (i.customId === 'ticket_transfer') {
     if (!staff) return secret(i, 'רק הצוות יכול להעביר טיקט.');
     await i.showModal(userModal('ticket_transfer_modal', 'העברת טיקט', 'למי להעביר? (ID או תיוג)'));
@@ -292,15 +466,52 @@ async function onTicketButton(i) {
   } else if (i.customId === 'ticket_close_confirm') {
     if (!staff && i.user.id !== owner) return secret(i, 'רק הצוות או פותח הטיקט יכולים לסגור אותו.');
     await i.update({ content: 'הטיקט נסגר. החדר יימחק בעוד כמה שניות… 🔒', components: [] });
-    await i.channel.send({
-      embeds: [embed(0xed4245, '🔒 הטיקט נסגר', `<@${i.user.id}> סגר את הטיקט. החדר יימחק בעוד כמה שניות.`)],
-    }).catch(() => {});
-    setTimeout(() => {
-      i.channel.delete(`Ticket closed by ${i.user.tag}`).catch((e) => {
-        console.error('Delete ticket channel failed:', e.message);
-      });
-    }, 3000);
+    await closeTicketChannel(i, owner);
   }
+}
+
+async function closeTicketChannel(i, owner) {
+  const info = data.tickets[i.channel.id] || {};
+  const type = TYPES[info.type] || { label: 'טיקט', emoji: '🎫' };
+  let transcript = null;
+  let messageCount = 0;
+  if (data.ticketLog[i.guildId]) {
+    try {
+      const messages = await i.channel.messages.fetch({ limit: 100 });
+      const lines = [...messages.values()].reverse().map((m) => {
+        const at = new Date(m.createdTimestamp).toLocaleString('he-IL');
+        const files = [...m.attachments.values()].map((a) => a.url).join(' ');
+        return `[${at}] ${m.author.tag}: ${m.content} ${files}`.trim();
+      });
+      messageCount = lines.length;
+      transcript = new AttachmentBuilder(
+        Buffer.from(lines.join('\n') || '(אין הודעות)', 'utf8'),
+        { name: `ticket-${info.number || i.channel.id}-transcript.txt` });
+    } catch (e) {
+      console.error('Ticket transcript failed:', e.message);
+    }
+  }
+  delete data.tickets[i.channel.id];
+  bumpStat('ticketsClosed');
+  save();
+  await logTicket(i.guild, `🔒 טיקט ${info.number ? `#${info.number} ` : ''}נסגר`,
+    [
+      `${type.emoji} **${type.label}**`,
+      `👤 פתח: <@${owner}>`,
+      `🔒 סגר: <@${i.user.id}>`,
+      info.claimedBy ? `🙋 היה בטיפול: <@${info.claimedBy}>` : null,
+      info.openedAt ? `⏱️ היה פתוח: ${fmtDuration(Date.now() - info.openedAt)}` : null,
+      transcript ? `📄 תמלול מצורף (${messageCount} הודעות אחרונות)` : null,
+    ].filter(Boolean).join('\n'),
+    0xed4245, transcript ? [transcript] : null);
+  await i.channel.send({
+    embeds: [embed(0xed4245, '🔒 הטיקט נסגר', `<@${i.user.id}> סגר את הטיקט. החדר יימחק בעוד כמה שניות.`)],
+  }).catch(() => {});
+  setTimeout(() => {
+    i.channel.delete(`Ticket closed by ${i.user.tag}`).catch((e) => {
+      console.error('Delete ticket channel failed:', e.message);
+    });
+  }, 3000);
 }
 
 /* ---------- הגרלות ---------- */
@@ -312,9 +523,12 @@ let botClient = null;
 function giveawayEmbed(g, ended = false, winners = []) {
   const e = embed(ended ? 0x5865f2 : 0xf5b942, `🎉 הגרלה: ${g.name}`,
     [
+      g.description ? `📝 ${g.description}` : null,
       `🎁 **פרס:** ${g.prize}`,
       `🏆 **מספר זוכים:** ${g.winnerCount}`,
       `👥 **משתתפים:** ${g.entrants.length}`,
+      g.roleId ? `🛡️ **רק לבעלי הרול:** <@&${g.roleId}>` : null,
+      g.hostId ? `🎤 **מארח:** <@${g.hostId}>` : null,
       ended
         ? (winners.length
           ? `🎊 **הזוכים:** ${winners.map((id) => `<@${id}>`).join(', ')}`
@@ -322,7 +536,7 @@ function giveawayEmbed(g, ended = false, winners = []) {
         : `⏰ **מסתיימת:** <t:${Math.floor(g.endsAt / 1000)}:R>`,
       '',
       ended ? 'ההגרלה הסתיימה.' : 'לחצו על הכפתור כדי להשתתף. לחיצה נוספת מבטלת את ההשתתפות.',
-    ].join('\n'));
+    ].filter(Boolean).join('\n'));
   return e;
 }
 
@@ -340,10 +554,17 @@ async function endGiveaway(client, messageId) {
   giveawayTimers.delete(messageId);
 
   const entrants = [...new Set(g.entrants)];
+  const pool = [...entrants];
   const winners = [];
-  while (entrants.length && winners.length < g.winnerCount) {
-    winners.push(entrants.splice(crypto.randomInt(entrants.length), 1)[0]);
+  while (pool.length && winners.length < g.winnerCount) {
+    winners.push(pool.splice(crypto.randomInt(pool.length), 1)[0]);
   }
+  data.lastGiveaway[g.guildId] = {
+    name: g.name, prize: g.prize, winnerCount: g.winnerCount,
+    entrants, winners, allWinners: [...winners],
+    channelId: g.channelId, messageId, endedAt: Date.now(),
+  };
+  save();
 
   try {
     const channel = await client.channels.fetch(g.channelId);
@@ -382,6 +603,8 @@ async function startGiveaway(i) {
   const winnerCount = i.options.getInteger('זוכים', true);
   const minutes = i.options.getInteger('דקות', true);
   const channel = i.options.getChannel('ערוץ', true);
+  const description = i.options.getString('תיאור') || null;
+  const requiredRole = i.options.getRole ? i.options.getRole('רול-נדרש') : null;
   if (!channel.isTextBased() || channel.isDMBased?.()) {
     return secret(i, 'בחרו ערוץ טקסט בשרת להגרלה.');
   }
@@ -394,6 +617,8 @@ async function startGiveaway(i) {
     winnerCount,
     endsAt: Date.now() + minutes * 60 * 1000,
     hostId: i.user.id,
+    description,
+    roleId: requiredRole?.id || null,
     entrants: [],
   };
   let message;
@@ -404,6 +629,7 @@ async function startGiveaway(i) {
     return i.editReply('לא הצלחתי לשלוח את ההגרלה לערוץ הזה. בדקו שיש לי הרשאה לכתוב שם.');
   }
   data.giveaways[message.id] = g;
+  bumpStat('giveaways');
   save();
   scheduleGiveaway(i.client, message.id);
   await i.editReply(`ההגרלה **${name}** נפתחה ב<#${channel.id}> ותסתיים בעוד ${minutes} דקות 🎉`);
@@ -416,6 +642,9 @@ async function onGiveawayButton(i) {
     await endGiveaway(i.client, i.message.id);
     return secret(i, 'ההגרלה הזאת כבר הסתיימה.');
   }
+  if (g.roleId && !i.member.roles.cache.has(g.roleId)) {
+    return secret(i, `ההגרלה הזאת פתוחה רק לבעלי הרול <@&${g.roleId}>.`);
+  }
   const at = g.entrants.indexOf(i.user.id);
   if (at >= 0) {
     g.entrants.splice(at, 1);
@@ -427,6 +656,25 @@ async function onGiveawayButton(i) {
   save();
   await i.message.edit({ embeds: [giveawayEmbed(g)], components: [giveawayRow(false)] }).catch(() => {});
   return secret(i, `נרשמת להגרלה **${g.name}** 🎉 בהצלחה!`);
+}
+
+async function rerollGiveaway(i) {
+  const last = data.lastGiveaway[i.guildId];
+  if (!last) return secret(i, 'עוד לא הייתה הגרלה שהסתיימה בשרת הזה.');
+  const already = new Set(last.allWinners || last.winners || []);
+  const pool = [...new Set(last.entrants || [])].filter((id) => !already.has(id));
+  if (!pool.length) return secret(i, 'לא נשארו משתתפים שלא זכו בהגרלה האחרונה.');
+  const winners = [];
+  while (pool.length && winners.length < (last.winnerCount || 1)) {
+    winners.push(pool.splice(crypto.randomInt(pool.length), 1)[0]);
+  }
+  last.winners = winners;
+  last.allWinners = [...already, ...winners];
+  save();
+  await i.reply({
+    content: `🎊 הגרלה חוזרת ל-**${last.name}**! הזוכים החדשים בפרס **${last.prize}**: ${winners.map((id) => `<@${id}>`).join(', ')}`,
+    allowedMentions: { users: winners },
+  });
 }
 
 /* ---------- קוד הטבה (לפאנל) ---------- */
@@ -605,9 +853,9 @@ function split(text, max = 1900) {
   return [...parts, text];
 }
 
-async function answerAI(message) {
+async function answerAI(message, overrideContent = null) {
   const past = history.get(message.channelId) || [];
-  const mine = { role: 'user', content: `${message.author.displayName}: ${message.content}`.slice(0, 4000) };
+  const mine = { role: 'user', content: `${message.author.displayName}: ${overrideContent ?? message.content}`.slice(0, 4000) };
   await message.channel.sendTyping().catch(() => {});
   try {
     const text = await askAI([...past, mine]);
@@ -628,8 +876,22 @@ async function answerAI(message) {
 
 async function onMessage(message) {
   if (message.author.bot || !message.inGuild()) return;
-  if (!data.aiChannels[message.channelId]) return;
-  if (!message.content.trim()) return;
+  const inAiChannel = Boolean(data.aiChannels[message.channelId]);
+  const botId = message.client?.user?.id;
+  const mentioned = Boolean(botId && message.mentions?.has?.(botId));
+  if (!inAiChannel && !mentioned) return;
+  let content = message.content || '';
+  if (mentioned && !inAiChannel) {
+    content = content.replace(new RegExp(`<@!?${botId}>`, 'g'), '').trim();
+    if (!content) {
+      await message.reply({
+        content: 'היי! 👋 שאלו אותי משהו, או הריצו `/שאל`. מנהל יכול להפעיל צ׳אט AI קבוע עם `/צאט-ai`.',
+        allowedMentions: quiet,
+      }).catch(() => {});
+      return;
+    }
+  }
+  if (!content.trim()) return;
   if (!aiKey()) {
     const last = aiNoticeAt.get(message.channelId) || 0;
     if (Date.now() - last > 10 * 60 * 1000) {
@@ -647,7 +909,7 @@ async function onMessage(message) {
     return;
   }
   const run = (queues.get(message.channelId) || Promise.resolve())
-    .then(() => answerAI(message))
+    .then(() => answerAI(message, content))
     .catch((e) => console.error('AI queue failed:', e.message));
   queues.set(message.channelId, run);
   await run;
@@ -679,6 +941,10 @@ async function verifyWithRole(i, roleId) {
   if (i.member.roles.cache.has(role.id)) return i.editReply('כבר אומתת ✅ אתה כבר בפנים!');
   try {
     await i.member.roles.add(role);
+    bumpStat('verified');
+    save();
+    await i.user.send(`✅ אומתת בהצלחה בשרת **${i.guild.name}**! ברוך הבא 🎉`).catch(() => {});
+    await logVerify(i.guild, i.user, i.member, role, 'כפתור אימות');
     return i.editReply(`אומתת בהצלחה ✅ ברוך הבא ל-${i.guild.name}!`);
   } catch (e) {
     console.error('Add verify role failed:', e.message);
@@ -768,47 +1034,221 @@ async function onCustomButton(i) {
 
 /* ---------- פקודות ---------- */
 
+const HELP_CATEGORIES = [
+  ['✅ אימות וברוכים הבאים', ['אימות', 'לוג-אימות', 'אימות-ידני', 'ברוכים-הבאים']],
+  ['🎫 טיקטים', ['טיקטים', 'לוג-טיקטים', 'הוסף', 'הסר', 'סגור']],
+  ['🎉 הגרלות וכיף', ['הגרלה', 'הגרלה-חוזרת', 'סקר', 'תזכורת']],
+  ['🤖 AI', ['צאט-ai', 'שאל', 'אפס-שיחה']],
+  ['🛠️ ניהול וכללי', ['הכרזה', 'נקה', 'פינג', 'שרת', 'סטטיסטיקות', 'עזרה']],
+];
+
 async function onCommand(i) {
   const custom = customCommands.get(i.commandName);
   if (custom) return onCustomCommand(i, custom);
 
   const name = i.commandName;
+  const canUse = (c) => !c.default_member_permissions
+    || i.memberPermissions?.has(BigInt(c.default_member_permissions))
+    || i.guild?.ownerId === i.user.id;
+
   if (name === 'עזרה') {
-    const mine = commands.filter((c) =>
-      !c.default_member_permissions || i.memberPermissions?.has(BigInt(c.default_member_permissions)));
-    const lines = [...mine, ...customCommands.values()]
-      .map((c) => `**/${c.name}** · ${c.description}`);
-    return i.reply({
-      embeds: [embed(0x5865f2, `✨ הפקודות של ${BOT_NAME}`,
-        `${lines.join('\n')}\n\nנוצר על ידי **${BOT_CREATOR}**`)],
-      flags: MessageFlags.Ephemeral,
-    });
+    const byName = new Map(commands.filter(canUse).map((c) => [c.name, c]));
+    const e = embed(0x5865f2, `✨ הפקודות של ${BOT_NAME}`,
+      `היי <@${i.user.id}>! אלה הפקודות שאתה יכול להשתמש בהן.\nנוצר על ידי **${BOT_CREATOR}**`);
+    for (const [title, names] of HELP_CATEGORIES) {
+      const lines = names.filter((n) => byName.has(n))
+        .map((n) => `**/${n}** · ${byName.get(n).description}`);
+      if (lines.length) e.addFields({ name: title, value: lines.join('\n').slice(0, 1024) });
+    }
+    if (customCommands.size) {
+      e.addFields({
+        name: '⭐ פקודות מותאמות',
+        value: [...customCommands.values()].map((c) => `**/${c.name}** · ${c.description}`).join('\n').slice(0, 1024),
+      });
+    }
+    return i.reply({ embeds: [e], flags: MessageFlags.Ephemeral });
+  }
+
+  if (name === 'פינג') {
+    const ws = Math.max(0, Math.round(i.client.ws?.ping || 0));
+    const round = Math.max(0, Date.now() - i.createdTimestamp);
+    return secret(i, `🏓 פונג! זמן תגובה: **${round}ms** · חיבור לדיסקורד: **${ws}ms**`);
+  }
+
+  if (name === 'שרת') {
+    const g = i.guild;
+    const e = embed(0x5865f2, `🏠 ${g.name}`, 'מידע על השרת')
+      .addFields(
+        { name: '👑 בעלים', value: `<@${g.ownerId}>`, inline: true },
+        { name: '👥 חברים', value: String(g.memberCount), inline: true },
+        { name: '📅 נוצר', value: `<t:${Math.floor(g.createdTimestamp / 1000)}:D>`, inline: true },
+        { name: '💬 ערוצים', value: String(g.channels?.cache?.size ?? '—'), inline: true },
+        { name: '🛡️ רולים', value: String(g.roles?.cache?.size ?? '—'), inline: true },
+        { name: '🚀 בוסטים', value: String(g.premiumSubscriptionCount || 0), inline: true },
+      );
+    if (g.iconURL?.()) e.setThumbnail(g.iconURL());
+    return i.reply({ embeds: [e], flags: MessageFlags.Ephemeral });
+  }
+
+  if (name === 'סטטיסטיקות') {
+    const openTickets = Object.values(data.tickets || {}).filter((t) => t.guildId === i.guildId).length;
+    const e = embed(0xf5b942, '📊 סטטיסטיקות IL CITY', `המספרים של **${i.guild.name}** והבוט`)
+      .addFields(
+        { name: '👥 חברים בשרת', value: String(i.guild.memberCount), inline: true },
+        { name: '✅ אומתו', value: String(data.stats?.verified || 0), inline: true },
+        { name: '🎫 טיקטים פתוחים', value: String(openTickets), inline: true },
+        { name: '📂 טיקטים נפתחו', value: String(data.stats?.ticketsOpened || 0), inline: true },
+        { name: '🔒 טיקטים נסגרו', value: String(data.stats?.ticketsClosed || 0), inline: true },
+        { name: '🎉 הגרלות', value: String(data.stats?.giveaways || 0), inline: true },
+        { name: '🤖 ערוצי AI פעילים', value: String(Object.values(data.aiChannels).filter((g) => g === i.guildId).length), inline: true },
+        { name: '⏱️ הבוט פעיל', value: i.client.uptime ? fmtDuration(i.client.uptime) : '—', inline: true },
+      );
+    return i.reply({ embeds: [e], flags: MessageFlags.Ephemeral });
+  }
+
+  if (name === 'תזכורת') {
+    const minutes = i.options.getInteger('דקות', true);
+    const what = i.options.getString('על-מה', true);
+    setTimeout(() => {
+      i.user.send(`⏰ תזכורת מ-**${i.guild.name}**: ${what}`).catch(() => {});
+    }, minutes * 60000);
+    return secret(i, `⏰ אזכיר לך בעוד ${minutes} דקות בפרטי. ודא שהודעות פרטיות מהשרת פתוחות.`);
+  }
+
+  if (name === 'שאל') {
+    if (!aiKey()) return secret(i, 'ה-AI עוד לא מוגדר: צריך להכניס מפתח Gemini בפאנל.');
+    const wait = limited(i.user.id);
+    if (wait) return secret(i, wait);
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const text = await askAI([{ role: 'user', content: `${i.user.displayName || i.user.username}: ${i.options.getString('שאלה', true)}` }]);
+      const [head, ...rest] = split(text);
+      await i.editReply({ content: head, allowedMentions: quiet });
+      for (const content of rest) {
+        await i.followUp({ content, flags: MessageFlags.Ephemeral, allowedMentions: quiet });
+      }
+    } catch (e) {
+      console.error('Ask AI failed:', e.message);
+      await i.editReply('ה-AI לא הצליח לענות. בדקו שמפתח Gemini בפאנל תקין.');
+    }
+    return;
+  }
+
+  if (name === 'סגור') {
+    const owner = ownerOf(i.channel);
+    if (!owner) return secret(i, 'זה לא חדר טיקט.');
+    if (i.user.id !== owner && !isStaff(i)) return secret(i, 'רק פותח הטיקט או הצוות יכולים לסגור אותו.');
+    await i.reply({ content: 'הטיקט נסגר. החדר יימחק בעוד כמה שניות… 🔒', flags: MessageFlags.Ephemeral });
+    return closeTicketChannel(i, owner);
+  }
+
+  if (name === 'הוסף' || name === 'הסר') {
+    if (!isStaff(i)) return secret(i, 'רק הצוות יכול לעשות את זה.');
+    const owner = ownerOf(i.channel);
+    if (!owner) return secret(i, 'אפשר להשתמש בזה רק בתוך טיקט.');
+    const user = i.options.getUser('משתמש', true);
+    if (name === 'הוסף') {
+      await i.channel.permissionOverwrites.edit(user.id, {
+        ViewChannel: true, SendMessages: true, ReadMessageHistory: true, AttachFiles: true,
+      });
+      await i.reply({ embeds: [embed(0x5865f2, '➕ נוסף משתמש לטיקט', `<@${user.id}> נוסף לטיקט על ידי <@${i.user.id}>.`)] });
+      return logTicket(i.guild, '➕ נוסף משתמש לטיקט',
+        `<@${user.id}> נוסף לטיקט <#${i.channel.id}> על ידי <@${i.user.id}>.`);
+    }
+    if (user.id === owner || user.id === i.client.user.id) {
+      return secret(i, 'אי אפשר להסיר את פותח הטיקט או את הבוט.');
+    }
+    await i.channel.permissionOverwrites.delete(user.id);
+    await secret(i, `<@${user.id}> הוסר מהטיקט.`);
+    return logTicket(i.guild, '➖ הוסר משתמש מטיקט',
+      `<@${user.id}> הוסר מהטיקט <#${i.channel.id}> על ידי <@${i.user.id}>.`, 0xed4245);
+  }
+
+  if (name === 'אפס-שיחה' || name === 'נקה') {
+    if (!i.memberPermissions?.has(P.ManageMessages) && !isAdmin(i)) {
+      return secret(i, 'צריך הרשאת Manage Messages לפקודה הזאת.');
+    }
+    if (name === 'אפס-שיחה') {
+      history.delete(i.channelId);
+      return secret(i, '🧠 זיכרון ה-AI בצ׳אט הזה נמחק.');
+    }
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const done = await i.channel.bulkDelete(i.options.getInteger('כמות', true), true);
+      return i.editReply(`🧹 נמחקו ${done.size} הודעות.`);
+    } catch (e) {
+      console.error('Bulk delete failed:', e.message);
+      return i.editReply('לא הצלחתי למחוק. בדקו שיש לי הרשאת Manage Messages, והודעות מעל 14 יום אי אפשר למחוק ככה.');
+    }
   }
 
   if (!isAdmin(i)) return secret(i, 'רק מנהל שרת יכול להשתמש בפקודה הזאת.');
 
   if (name === 'אימות') return sendVerifyPanel(i);
+  if (name === 'אימות-ידני') return manualVerify(i);
   if (name === 'טיקטים') return sendTicketPanel(i);
+  if (name === 'לוג-אימות' || name === 'לוג-טיקטים') {
+    const isVerify = name === 'לוג-אימות';
+    const store = isVerify ? data.verifyLog : data.ticketLog;
+    if (store[i.guildId] === i.channelId) {
+      delete store[i.guildId];
+      save();
+      return secret(i, isVerify ? 'לוג האימות כובה בצ׳אט הזה.' : 'לוג הטיקטים כובה בצ׳אט הזה.');
+    }
+    store[i.guildId] = i.channelId;
+    save();
+    await i.channel.send({
+      embeds: [embed(isVerify ? 0x3ba55d : 0x5865f2,
+        isVerify ? '✅ לוג אימות פעיל כאן' : '🎫 לוג טיקטים פעיל כאן',
+        isVerify
+          ? 'כל אימות חדש יישלח לכאן עם פרטי המשתמש. ודאו שרק הצוות רואה את הערוץ הזה.'
+          : 'פתיחה, לקיחה, העברה וסגירה של טיקטים יישלחו לכאן, כולל תמלול בסגירה. ודאו שרק הצוות רואה את הערוץ הזה.')],
+      allowedMentions: quiet,
+    }).catch(() => {});
+    return secret(i, isVerify
+      ? 'לוג האימות יישלח בצ׳אט הזה ✅ שליחה חוזרת של הפקודה מכבה.'
+      : 'לוג הטיקטים יישלח בצ׳אט הזה ✅ שליחה חוזרת של הפקודה מכבה.');
+  }
   if (name === 'ברוכים-הבאים') {
     if (data.welcome[i.guildId] === i.channelId) {
-      return secret(i, 'הודעות ברוך הבא כבר נשלחות בצ׳אט הזה 👋');
+      return secret(i, 'הודעות ברוך הבא ועזיבה כבר נשלחות בצ׳אט הזה 👋');
     }
     data.welcome[i.guildId] = i.channelId;
     save();
-    return secret(i, 'הודעות ברוך הבא יישלחו בצ׳אט הזה 👋');
+    return secret(i, 'הודעות ברוך הבא ועזיבה יישלחו בצ׳אט הזה 👋');
   }
   if (name === 'הגרלה') return startGiveaway(i);
+  if (name === 'הגרלה-חוזרת') return rerollGiveaway(i);
+  if (name === 'סקר') {
+    const question = i.options.getString('שאלה', true);
+    await i.reply({
+      embeds: [embed(0x5865f2, '📊 סקר', `${question}\n\n👍 בעד · 👎 נגד · 🤷 לא בטוח\n\nנפתח על ידי <@${i.user.id}>`)],
+      allowedMentions: quiet,
+    });
+    const msg = await i.fetchReply();
+    for (const emoji of ['👍', '👎', '🤷']) await msg.react(emoji).catch(() => {});
+    return;
+  }
+  if (name === 'הכרזה') {
+    const title = i.options.getString('כותרת', true);
+    const body = i.options.getString('תוכן', true).replaceAll('\\n', '\n');
+    await i.channel.send({
+      embeds: [embed(0xf5b942, `📢 ${title}`, body)],
+      allowedMentions: quiet,
+    });
+    return secret(i, 'ההכרזה נשלחה 📢');
+  }
   if (name === 'צאט-ai') {
     if (data.aiChannels[i.channelId]) {
       delete data.aiChannels[i.channelId];
       history.delete(i.channelId);
       save();
-      return secret(i, 'צ׳אט AI כובה בצ׳אט הזה.');
+      return secret(i, 'צ׳אט AI כובה בצ׳אט הזה. עדיין אפשר לתייג אותי או להשתמש ב-/שאל.');
     }
     data.aiChannels[i.channelId] = i.guildId;
     save();
     return secret(i, aiKey()
-      ? '🤖 צ׳אט AI פעיל. הבוט יענה על כל הודעה כאן. שליחה חוזרת של הפקודה מכבה.'
+      ? '🤖 צ׳אט AI פעיל. הבוט יענה על כל הודעה כאן, וגם כשמתייגים אותו בכל צ׳אט. שליחה חוזרת של הפקודה מכבה.'
       : '🤖 צ׳אט AI הופעל, אבל צריך להכניס מפתח Gemini בפאנל כדי שהבוט יוכל לענות.');
   }
   return secret(i, 'הפקודה הזאת לא מוכרת לי.');
@@ -856,6 +1296,7 @@ async function onInteraction(i) {
   if (!i.isButton()) return;
   if (i.customId === 'verify') return onVerifyButton(i);
   if (i.customId.startsWith('verify:')) return verifyWithRole(i, i.customId.slice('verify:'.length));
+  if (i.customId === 'welcome_ticket') return i.showModal(ticketModal('help'));
   if (i.customId === 'giveaway_enter') return onGiveawayButton(i);
   if (i.customId.startsWith('cc:')) return onCustomButton(i);
   if (i.customId.startsWith('ticket_')) return onTicketButton(i);
@@ -875,7 +1316,7 @@ async function registerCommands(client) {
 // התאמה לנתונים מהגרסה הקודמת, כדי שהגדרות קיימות לא ילכו לאיבוד
 (function normalizeData() {
   let changed = false;
-  for (const key of ['welcome', 'aiChannels', 'giveaways']) {
+  for (const key of ['welcome', 'aiChannels', 'giveaways', 'verifyLog', 'ticketLog', 'tickets', 'lastGiveaway']) {
     if (!data[key] || typeof data[key] !== 'object' || Array.isArray(data[key])) {
       data[key] = {};
       changed = true;
@@ -895,6 +1336,18 @@ async function registerCommands(client) {
     if (!g || !g.channelId || !Array.isArray(g.entrants) || !g.endsAt) {
       delete data.giveaways[id];
       changed = true;
+    }
+  }
+  const statDefaults = { verified: 0, ticketsOpened: 0, ticketsClosed: 0, giveaways: 0 };
+  if (!data.stats || typeof data.stats !== 'object' || Array.isArray(data.stats)) {
+    data.stats = { ...statDefaults };
+    changed = true;
+  } else {
+    for (const [key, value] of Object.entries(statDefaults)) {
+      if (typeof data.stats[key] !== 'number') {
+        data.stats[key] = value;
+        changed = true;
+      }
     }
   }
   if (!data.redeemCode) {
@@ -918,6 +1371,7 @@ function attach(client) {
   }));
   client.on(Events.GuildCreate, guard((g) => client.application.commands.set(commands, g.id)));
   client.on(Events.GuildMemberAdd, guard(onMemberJoin));
+  client.on(Events.GuildMemberRemove, guard(onMemberLeave));
   client.on(Events.MessageCreate, guard(onMessage));
   client.once(Events.ClientReady, () => {
     for (const messageId of Object.keys(data.giveaways)) scheduleGiveaway(client, messageId);
