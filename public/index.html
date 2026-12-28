@@ -48,7 +48,7 @@
         <button onclick="act('start',{token:val('token')})">הדלקה (ON)</button>
         <button class="stop" onclick="act('stop')">כיבוי (OFF)</button>
         <button id="commandsButton" class="secondary" onclick="act('commands',{},'הפקודות נוספו')">הוספת/עדכון פקודות</button>
-        <p id="keyGateHint" class="hint" hidden>כדי לשמור פקודות, קודם שמרו את מפתח Gemini באזור „הגדרת AI” למטה. אחרי שמירת המפתח הכפתורים ייפתחו.</p>
+        <p id="keyGateHint" class="hint" hidden>כדי לשמור פקודות, קודם שמרו את מפתח Groq באזור „הגדרת AI” למטה. אחרי שמירת המפתח הכפתורים ייפתחו.</p>
         <button class="secondary" onclick="openCustomCommand()">פקודה אישית</button>
         <button class="secondary" onclick="act('forget-token',{},'הטוקן נמחק')">מחיקת הטוקן השמור</button>
         <button class="secondary" onclick="logout()">יציאה</button>
@@ -57,7 +57,7 @@
         <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
         <h2>יצירת פקודה</h2>
         <p class="hint">תארו ל-Astra AI מה הפקודה צריכה לעשות. הוא יכין טיוטה בפעולות הנתמכות; בדקו אותה ואשרו לפני הוספה לבוט.</p>
-        <p class="hint">לפני שמירת פקודה חייבים לשמור מפתח Gemini באזור „הגדרת AI” בפאנל. בלי מפתח שמור אי אפשר לשמור פקודות.</p>
+        <p class="hint">לפני שמירת פקודה חייבים לשמור מפתח Groq באזור „הגדרת AI” בפאנל. בלי מפתח שמור אי אפשר לשמור פקודות.</p>
         <div id="aiCommandChat" class="ai-command-chat" role="log" aria-live="polite"></div>
         <textarea id="aiCommandPrompt" maxlength="2000" placeholder="למשל: צור פקודת מידע עם כרטיס, תמונה ושני כפתורים: אחד שולח פרטים בפרטי והשני מפרסם קישור בצ׳אט"></textarea>
         <button id="askAstraButton" class="secondary" onclick="askAstraAI()">שליחה ל-Astra AI</button>
@@ -90,10 +90,10 @@
       </section>
       <section>
         <h2>הגדרת AI</h2>
-        <p class="hint">הכנס מפתח Gemini כדי להפעיל את `/שאל` ואת צ׳אט ה-AI. חייבים לשמור את המפתח לפני שמירת פקודות.</p>
+        <p class="hint">הכנס מפתח Groq חינמי כדי להפעיל את `/שאל` ואת צ׳אט ה-AI. מפתח חינמי מקבלים ב־<a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> (מתחיל ב־gsk_). חייבים לשמור את המפתח לפני שמירת פקודות.</p>
         <p id="aiKeyStatus" class="hint">בודק אם נשמר מפתח...</p>
-        <input id="geminiKey" type="password" placeholder="מפתח Gemini" autocomplete="off">
-        <button class="secondary" onclick="saveGeminiKey()">שמירת מפתח AI</button>
+        <input id="groqKey" type="password" placeholder="מפתח Groq" autocomplete="off">
+        <button class="secondary" onclick="saveGroqKey()">שמירת מפתח AI</button>
       </section>
     </div>
   </main>
@@ -105,14 +105,14 @@
       $('createCommandButton').disabled=!hasAiKey;
       $('keyGateHint').hidden=hasAiKey;
       $('aiKeyStatus').textContent=hasAiKey
-        ? '✅ מפתח Gemini שמור. אפשר לשמור פקודות.'
-        : '⚠️ עוד לא נשמר מפתח Gemini. שמרו מפתח כדי לפתוח את שמירת הפקודות.';
+        ? '✅ מפתח Groq שמור. אפשר לשמור פקודות.'
+        : '⚠️ עוד לא נשמר מפתח Groq. שמרו מפתח כדי לפתוח את שמירת הפקודות.';
     }
     function requireKeyFirst(){
       if(hasAiKey)return true;
-      $('msg').textContent='קודם שמרו את מפתח Gemini באזור „הגדרת AI”, ורק אז אפשר לשמור פקודות.';
-      $('geminiKey').scrollIntoView({behavior:'smooth',block:'center'});
-      $('geminiKey').focus();
+      $('msg').textContent='קודם שמרו את מפתח Groq באזור „הגדרת AI”, ורק אז אפשר לשמור פקודות.';
+      $('groqKey').scrollIntoView({behavior:'smooth',block:'center'});
+      $('groqKey').focus();
       return false;
     }
     function openCustomCommand(){
@@ -278,11 +278,11 @@
         await loadCustomCommands();
       }catch(e){$('msg').textContent=e.message}
     }
-    async function saveGeminiKey(){
+    async function saveGroqKey(){
       $('msg').textContent='שומר...';
       try{
-        const saved=await api('ai-key',{key:val('geminiKey')});
-        $('geminiKey').value='';
+        const saved=await api('ai-key',{key:val('groqKey')});
+        $('groqKey').value='';
         hasAiKey=Boolean(saved.hasAiKey);updateKeyGate();
         $('msg').textContent=hasAiKey
           ? 'מפתח ה-AI נשמר. עכשיו אפשר לשמור פקודות.'

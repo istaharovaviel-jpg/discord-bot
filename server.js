@@ -267,7 +267,7 @@ app.post('/api/forget-token', requireAuth, action(async (req, res) => {
 }));
 function requireAiKey() {
   if (!hasAiKey()) {
-    throw new Error('קודם שמרו את מפתח Gemini באזור „הגדרת AI” בפאנל, ורק אז אפשר לשמור פקודות.');
+    throw new Error('קודם שמרו את מפתח Groq באזור „הגדרת AI” בפאנל, ורק אז אפשר לשמור פקודות.');
   }
 }
 app.post('/api/commands', requireAuth, action(async (req, res) => {
@@ -429,7 +429,7 @@ app.delete('/api/custom-commands/:name', requireAuth, action(async (req, res) =>
 
 app.post('/api/ai-key', requireAuth, (req, res) => {
   const key = String(req.body.key || '').trim();
-  if (key.length < 20 || /\s/.test(key)) return res.status(400).json({ error: 'זה לא נראה כמו מפתח Gemini.' });
+  if (!key.startsWith('gsk_') || key.length < 20 || /\s/.test(key)) return res.status(400).json({ error: 'זה לא נראה כמו מפתח Groq. מפתח Groq מתחיל ב-gsk_.' });
   setAiKey(key);
   res.json({ ok: true, hasAiKey: hasAiKey() });
 });
@@ -496,11 +496,11 @@ app.post('/api/custom-command-assist', requireAuth, async (req, res) => {
     });
   } catch (e) {
     console.error('Astra AI command builder failed:', e.message);
-    res.status(502).json({ error: 'Astra AI לא הצליח להכין טיוטה. בדקו שמפתח Gemini תקין ונסו שוב.' });
+    res.status(502).json({ error: 'Astra AI לא הצליח להכין טיוטה. בדקו שמפתח Groq תקין ונסו שוב.' });
   }
 });
 
-app.get('/health', (req, res) => res.json({ ok: true }));
+app.get('/health', (req, res) => res.json({ ok: true, bot: bot.status, tag: bot.tag, guilds: client?.guilds?.cache.size || 0, shouldRun: Boolean(state.shouldRun), hasToken: Boolean(state.token) }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 async function autoStart() {
