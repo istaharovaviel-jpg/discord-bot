@@ -54,6 +54,8 @@ const commands = [
     { type: 6, name: 'משתמש', description: 'את מי לאמת', required: true },
   ]),
   cmd('ברוכים-הבאים', 'הודעות ברוך הבא ועזיבה יישלחו בצ׳אט הזה'),
+  cmd('שלום', 'הודעות ברוך הבא ופרידה יישלחו בחדר הזה'),
+  cmd('בדיקת-שלום', 'מציג דוגמה של הודעת ברוך הבא'),
   cmd('טיקטים', 'שולח את פאנל הטיקטים עם רשימה נפתחת'),
   cmd('לוג-טיקטים', 'לוג הטיקטים ותמלולי סגירה יישלחו בצ׳אט הזה'),
   cmd('הוסף', 'מוסיף משתמש לטיקט הנוכחי', P.ManageChannels, [
@@ -1035,7 +1037,7 @@ async function onCustomButton(i) {
 /* ---------- פקודות ---------- */
 
 const HELP_CATEGORIES = [
-  ['✅ אימות וברוכים הבאים', ['אימות', 'לוג-אימות', 'אימות-ידני', 'ברוכים-הבאים']],
+  ['✅ אימות וברוכים הבאים', ['אימות', 'לוג-אימות', 'אימות-ידני', 'ברוכים-הבאים', 'שלום', 'בדיקת-שלום']],
   ['🎫 טיקטים', ['טיקטים', 'לוג-טיקטים', 'הוסף', 'הסר', 'סגור']],
   ['🎉 הגרלות וכיף', ['הגרלה', 'הגרלה-חוזרת', 'סקר', 'תזכורת']],
   ['🤖 AI', ['צאט-ai', 'שאל', 'אפס-שיחה']],
@@ -1209,13 +1211,30 @@ async function onCommand(i) {
       ? 'לוג האימות יישלח בצ׳אט הזה ✅ שליחה חוזרת של הפקודה מכבה.'
       : 'לוג הטיקטים יישלח בצ׳אט הזה ✅ שליחה חוזרת של הפקודה מכבה.');
   }
-  if (name === 'ברוכים-הבאים') {
+  if (name === 'ברוכים-הבאים' || name === 'שלום') {
     if (data.welcome[i.guildId] === i.channelId) {
       return secret(i, 'הודעות ברוך הבא ועזיבה כבר נשלחות בצ׳אט הזה 👋');
     }
     data.welcome[i.guildId] = i.channelId;
     save();
     return secret(i, 'הודעות ברוך הבא ועזיבה יישלחו בצ׳אט הזה 👋');
+  }
+  if (name === 'בדיקת-שלום') {
+    const e = embed(0x57f287, `ברוך הבא ל-${i.guild.name}! 👋`,
+      `היי <@${i.user.id}>, שמחים שהצטרפת אלינו! 🎉\nאל תשכח לעבור אימות כדי לקבל גישה מלאה לשרת.\n\n_זו רק דוגמה — ככה תיראה הודעת ברוך הבא לחבר חדש._`)
+      .setThumbnail(i.user.displayAvatarURL({ size: 256 }))
+      .addFields(
+        { name: '👥 אתה חבר מספר', value: String(i.guild.memberCount), inline: true },
+        { name: '📅 החשבון נוצר', value: `<t:${Math.floor(i.user.createdTimestamp / 1000)}:R>`, inline: true },
+      );
+    return i.reply({
+      embeds: [e],
+      components: [row(
+        button('verify', 'אימות', ButtonStyle.Success, '✅'),
+        button('welcome_ticket', 'פתיחת טיקט', ButtonStyle.Primary, '🎫'),
+      )],
+      flags: MessageFlags.Ephemeral,
+    });
   }
   if (name === 'הגרלה') return startGiveaway(i);
   if (name === 'הגרלה-חוזרת') return rerollGiveaway(i);
