@@ -47,7 +47,8 @@
         <input id="token" type="password" placeholder="טוקן Discord" autocomplete="off">
         <button onclick="act('start',{token:val('token')})">הדלקה (ON)</button>
         <button class="stop" onclick="act('stop')">כיבוי (OFF)</button>
-        <button class="secondary" onclick="act('commands',{},'הפקודות נוספו')">הוספת/עדכון פקודות</button>
+        <button id="commandsButton" class="secondary" onclick="act('commands',{},'הפקודות נוספו')">הוספת/עדכון פקודות</button>
+        <p id="keyGateHint" class="hint" hidden>כדי לשמור פקודות, קודם שמרו את מפתח Gemini באזור „הגדרת AI” למטה. אחרי שמירת המפתח הכפתורים ייפתחו.</p>
         <button class="secondary" onclick="openCustomCommand()">פקודה אישית</button>
         <button class="secondary" onclick="act('forget-token',{},'הטוקן נמחק')">מחיקת הטוקן השמור</button>
         <button class="secondary" onclick="logout()">יציאה</button>
@@ -56,7 +57,7 @@
         <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
         <h2>יצירת פקודה</h2>
         <p class="hint">תארו ל-Astra AI מה הפקודה צריכה לעשות. הוא יכין טיוטה בפעולות הנתמכות; בדקו אותה ואשרו לפני הוספה לבוט.</p>
-        <p class="hint">לשימוש ב-Astra AI יש לשמור מפתח Gemini באזור „הגדרת AI” בפאנל.</p>
+        <p class="hint">לפני שמירת פקודה חייבים לשמור מפתח Gemini באזור „הגדרת AI” בפאנל. בלי מפתח שמור אי אפשר לשמור פקודות.</p>
         <div id="aiCommandChat" class="ai-command-chat" role="log" aria-live="polite"></div>
         <textarea id="aiCommandPrompt" maxlength="2000" placeholder="למשל: צור פקודת מידע עם כרטיס, תמונה ושני כפתורים: אחד שולח פרטים בפרטי והשני מפרסם קישור בצ׳אט"></textarea>
         <button id="askAstraButton" class="secondary" onclick="askAstraAI()">שליחה ל-Astra AI</button>
@@ -84,12 +85,12 @@
         <input id="commandImage" type="file" accept="image/png,image/jpeg,image/gif,image/webp">
         <p class="hint">לכל כפתור קובעים כיתוב ופעולה: תשובה פרטית, פרסום בצ׳אט או אימות שמעניק תפקיד. אפשר להוסיף עד 5 כפתורים.</p>
         <p class="hint">בפקודת אימות, בוחרים את התפקיד בעת הפעלת הפקודה. אפשר לצרף תמונה גם להודעת האימות או לכרטיס הכפתורים.</p>
-        <button onclick="createCommand()">אישור והוספת הפקודה</button>
+        <button id="createCommandButton" onclick="createCommand()">אישור והוספת הפקודה</button>
         <div id="commandList" aria-live="polite"></div>
       </section>
       <section>
         <h2>הגדרת AI</h2>
-        <p class="hint">הכנס מפתח Gemini כדי להפעיל את `/שאל` ואת צ׳אט ה-AI.</p>
+        <p class="hint">הכנס מפתח Gemini כדי להפעיל את `/שאל` ואת צ׳אט ה-AI. חייבים לשמור את המפתח לפני שמירת פקודות.</p>
         <input id="geminiKey" type="password" placeholder="מפתח Gemini" autocomplete="off">
         <button class="secondary" onclick="saveGeminiKey()">שמירת מפתח AI</button>
       </section>
@@ -97,7 +98,19 @@
   </main>
   <script>
     const $=id=>document.getElementById(id),val=id=>$(id).value;
-    let refreshing=false,retryTimer=null,retryDelay=1500;
+    let refreshing=false,retryTimer=null,retryDelay=1500,hasAiKey=false;
+    function updateKeyGate(){
+      $('commandsButton').disabled=!hasAiKey;
+      $('createCommandButton').disabled=!hasAiKey;
+      $('keyGateHint').hidden=hasAiKey;
+    }
+    function requireKeyFirst(){
+      if(hasAiKey)return true;
+      $('msg').textContent='קודם שמרו את מפתח Gemini באזור „הגדרת AI”, ורק אז אפשר לשמור פקודות.';
+      $('geminiKey').scrollIntoView({behavior:'smooth',block:'center'});
+      $('geminiKey').focus();
+      return false;
+    }
     function openCustomCommand(){
       $('customCommands').classList.add('open');
       $('customCommands').scrollIntoView({behavior:'smooth',block:'start'});
@@ -235,6 +248,7 @@
       return {name:file.name,mimeType:file.type,data:dataUrl.split(',')[1]};
     }
     async function createCommand(){
+      if(!requireKeyFirst())return;
       $('msg').textContent='יוצר ומסנכרן...';
       try{
         const image=await readCommandImage();
@@ -265,7 +279,8 @@
       try{
         await api('ai-key',{key:val('geminiKey')});
         $('geminiKey').value='';
-        $('msg').textContent='מפתח ה-AI נשמר.';
+        hasAiKey=true;updateKeyGate();
+        $('msg').textContent='מפתח ה-AI נשמר. עכשיו אפשר לשמור פקודות.';
       }catch(e){$('msg').textContent=e.message}
     }
     async function refresh(){
@@ -279,6 +294,7 @@
         $('login').hidden=true;$('panel').hidden=false;
         $('status').textContent=({online:'🟢 מחובר',connecting:'🟡 מתחבר',offline:'⚪ כבוי'})[s.status]+(s.tag?' · '+s.tag:'');
         $('guilds').textContent=s.guilds?`${s.guilds} שרתים`:'';
+        hasAiKey=Boolean(s.hasAiKey);updateKeyGate();
         if(s.error)$('msg').textContent=s.error;
         if(s.status==='online'&&!$('customCommands').dataset.loaded){$('customCommands').dataset.loaded='true';loadCustomCommands()}
       }catch(e){
@@ -301,6 +317,7 @@
       refresh();
     }
     async function act(path,body={},ok=''){
+      if(path==='commands'&&!requireKeyFirst())return;
       $('msg').textContent='רגע...';
       try{
         await api(path,body);$('msg').textContent=ok;$('token').value='';

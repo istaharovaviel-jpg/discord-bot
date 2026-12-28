@@ -10,6 +10,7 @@ const {
   registerCommands: registerLegacyCommands,
   redeem,
   setAiKey,
+  hasAiKey,
   draftCustomCommand,
   setCustomCommands,
   commands,
@@ -198,6 +199,7 @@ app.get('/api/status', requireAuth, (req, res) => res.json({
   ...bot,
   guilds: client?.guilds?.cache.size || 0,
   hasToken: Boolean(state.token),
+  hasAiKey: hasAiKey(),
   tokenHint: state.token ? '••••' + state.token.slice(-4) : null,
 }));
 app.post('/api/login', (req, res) => {
@@ -263,7 +265,13 @@ app.post('/api/forget-token', requireAuth, action(async (req, res) => {
   saveState();
   res.json({ ok: true });
 }));
+function requireAiKey() {
+  if (!hasAiKey()) {
+    throw new Error('קודם שמרו את מפתח Gemini באזור „הגדרת AI” בפאנל, ורק אז אפשר לשמור פקודות.');
+  }
+}
 app.post('/api/commands', requireAuth, action(async (req, res) => {
+  requireAiKey();
   if (!client?.isReady()) throw new Error('הבוט צריך להיות מחובר');
   const count = await registerCommands(client);
   res.json({ ok: true, count });
@@ -310,6 +318,7 @@ function readCustomImage(image) {
   return { name, mimeType: image.mimeType, data: buffer.toString('base64') };
 }
 app.post('/api/custom-commands', requireAuth, action(async (req, res) => {
+  requireAiKey();
   if (!client?.isReady()) throw new Error('הבוט צריך להיות מחובר');
   const name = typeof req.body.name === 'string' ? req.body.name.trim().toLowerCase() : '';
   const instruction = typeof req.body.description === 'string'

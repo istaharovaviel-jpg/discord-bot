@@ -724,6 +724,7 @@ const aiNoticeAt = new Map(); // channelId -> מתי נשלחה הודעת "אי
 
 const aiKey = () => process.env.GEMINI_API_KEY || data.geminiKey;
 function setAiKey(key) { data.geminiKey = key; save(); }
+function hasAiKey() { return Boolean(aiKey()); }
 
 let modelListCache = { at: 0, key: '', models: [] };
 async function availableAIModels(key, preferred = []) {
@@ -1425,4 +1426,4 @@ function attach(client) {
   }
 }
 
-module.exports = { attach, registerCommands, redeem, setAiKey, setCustomCommands, draftCustomCommand, commands };
+module.exports = { attach, registerCommands, redeem, setAiKey, hasAiKey, setCustomCommands, draftCustomCommand, commands };
