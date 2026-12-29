@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#5865f2">
-  <title>ASTRATWEAKS Bot</title>
+  <title>IL CITY Bot</title>
   <style>
     :root{color-scheme:dark}*{box-sizing:border-box}
     body{margin:0;min-height:100vh;background:#17181c;color:#eee;font:16px system-ui,Arial}
@@ -56,11 +56,11 @@
       <section id="customCommands" class="custom-modal">
         <button class="custom-close" type="button" onclick="closeCustomCommand()" aria-label="סגירה">✕</button>
         <h2>יצירת פקודה</h2>
-        <p class="hint">תארו ל-Astra AI מה הפקודה צריכה לעשות. הוא יכין טיוטה בפעולות הנתמכות; בדקו אותה ואשרו לפני הוספה לבוט.</p>
+        <p class="hint">תארו ל-IL CITY AI מה הפקודה צריכה לעשות. הוא יכין טיוטה בפעולות הנתמכות; בדקו אותה ואשרו לפני הוספה לבוט.</p>
         <p class="hint">לפני שמירת פקודה חייבים לשמור מפתח Groq באזור „הגדרת AI” בפאנל. בלי מפתח שמור אי אפשר לשמור פקודות.</p>
         <div id="aiCommandChat" class="ai-command-chat" role="log" aria-live="polite"></div>
         <textarea id="aiCommandPrompt" maxlength="2000" placeholder="למשל: צור פקודת מידע עם כרטיס, תמונה ושני כפתורים: אחד שולח פרטים בפרטי והשני מפרסם קישור בצ׳אט"></textarea>
-        <button id="askAstraButton" class="secondary" onclick="askAstraAI()">שליחה ל-Astra AI</button>
+        <button id="askIlCityButton" class="secondary" onclick="askIlCityAI()">שליחה ל-IL CITY AI</button>
         <h3>טיוטה לבדיקה ולאישור</h3>
         <input id="commandName" maxlength="32" placeholder="שם הפקודה, למשל: ברכה או welcome" autocomplete="off">
         <textarea id="commandDescription" maxlength="1000" placeholder="תיאור הפקודה (1–1,000 תווים)"></textarea>
@@ -150,7 +150,7 @@
     }
     function addAIMessage(role,text){
       const message=document.createElement('p');message.className='ai-command-message';
-      message.textContent=`${role==='user'?'אתה':'Astra AI'}: ${text}`;
+      message.textContent=`${role==='user'?'אתה':'IL CITY AI'}: ${text}`;
       $('aiCommandChat').append(message);
       $('aiCommandChat').scrollTop=$('aiCommandChat').scrollHeight;
     }
@@ -192,22 +192,22 @@
       if(!buttons.length)addCustomButton();
       updateCustomActionFields();
     }
-    async function askAstraAI(){
+    async function askIlCityAI(){
       const prompt=val('aiCommandPrompt').trim();
       if(!prompt)return;
       addAIMessage('user',prompt);
       $('aiCommandPrompt').value='';
-      $('askAstraButton').disabled=true;
-      $('msg').textContent='Astra AI מכין טיוטה...';
+      $('askIlCityButton').disabled=true;
+      $('msg').textContent='IL CITY AI מכין טיוטה...';
       try{
         const result=await api('custom-command-assist',{prompt,draft:currentCommandDraft()});
         addAIMessage('assistant',result.reply);
         if(result.draft){
           applyCommandDraft(result.draft);
           $('msg').textContent='הטיוטה מוכנה. בדוק אותה ולחץ על יצירת פקודה כדי להוסיף לבוט.';
-        }else $('msg').textContent='Astra AI לא הכין פקודה. אפשר לנסח בקשה אחרת.';
+        }else $('msg').textContent='IL CITY AI לא הכין פקודה. אפשר לנסח בקשה אחרת.';
       }catch(e){addAIMessage('assistant',e.message);$('msg').textContent=e.message}
-      finally{$('askAstraButton').disabled=false}
+      finally{$('askIlCityButton').disabled=false}
     }
     async function api(path,body,method='POST'){
       const options=body?{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}:method==='GET'?{}:{method};

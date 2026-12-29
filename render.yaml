@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: astratweaks-discord-bot
+    name: il-city-discord-bot
     runtime: node
     plan: free
     buildCommand: npm install

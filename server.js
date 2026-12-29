@@ -39,7 +39,9 @@ const HEADLESS = !PANEL_PASSWORD && Boolean(BOT_TOKEN_ENV);
 let state = { token: BOT_TOKEN_ENV || null, shouldRun: Boolean(BOT_TOKEN_ENV), customCommands: [] };
 try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) }; } catch {}
 if (!Array.isArray(state.customCommands)) state.customCommands = [];
-if (BOT_TOKEN_ENV) {
+// A token saved through the panel wins over the environment token, so
+// restarting never swaps the running bot back to an old env token.
+if (!state.token && BOT_TOKEN_ENV) {
   state.token = BOT_TOKEN_ENV;
   state.shouldRun = true;
 }
@@ -468,9 +470,9 @@ app.post('/api/custom-command-assist', requireAuth, async (req, res) => {
   if (!prompt || prompt.length > 2000) return res.status(400).json({ error: 'תיאור הבקשה חייב להכיל 1–2,000 תווים.' });
   const now = Date.now();
   const usage = commandAssistLastRequest.get(req.ip) || { last: 0, start: now, count: 0 };
-  if (now - usage.last < 2000) return res.status(429).json({ error: 'חכו שתי שניות לפני בקשה נוספת ל-Astra AI.' });
+  if (now - usage.last < 2000) return res.status(429).json({ error: 'חכו שתי שניות לפני בקשה נוספת ל-IL CITY AI.' });
   if (now - usage.start > 60 * 60 * 1000) Object.assign(usage, { start: now, count: 0 });
-  if (usage.count >= 30) return res.status(429).json({ error: 'הגעתם למכסת Astra AI לשעה. נסו שוב מאוחר יותר.' });
+  if (usage.count >= 30) return res.status(429).json({ error: 'הגעתם למכסת IL CITY AI לשעה. נסו שוב מאוחר יותר.' });
   usage.last = now;
   usage.count++;
   commandAssistLastRequest.set(req.ip, usage);
@@ -480,23 +482,23 @@ app.post('/api/custom-command-assist', requireAuth, async (req, res) => {
     }
   }
   if (sensitiveCommandPattern.test(prompt)) {
-    return res.status(400).json({ error: 'Astra AI לא יוצר איסוף של קודי אבטחה או פעולות ספאם. אפשר ליצור אימות תפקיד בטוח.' });
+    return res.status(400).json({ error: 'IL CITY AI לא יוצר איסוף של קודי אבטחה או פעולות ספאם. אפשר ליצור אימות תפקיד בטוח.' });
   }
   const currentDraft = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : null;
   if (JSON.stringify(currentDraft).length > 12000) return res.status(400).json({ error: 'הטיוטה שנשלחה גדולה מדי.' });
   try {
     const result = await draftCustomCommand(prompt, currentDraft);
-    if (!result || typeof result.reply !== 'string') throw new Error('תגובת Astra AI לא תקינה.');
+    if (!result || typeof result.reply !== 'string') throw new Error('תגובת IL CITY AI לא תקינה.');
     if (result.draft && sensitiveCommandPattern.test(JSON.stringify(result.draft))) {
-      return res.status(400).json({ error: 'Astra AI לא יוצר איסוף של קודי אבטחה או פעולות ספאם. אפשר ליצור אימות תפקיד בטוח.' });
+      return res.status(400).json({ error: 'IL CITY AI לא יוצר איסוף של קודי אבטחה או פעולות ספאם. אפשר ליצור אימות תפקיד בטוח.' });
     }
     res.json({
       reply: result.reply.slice(0, 1500),
       draft: normalizeAIDraft(result.draft),
     });
   } catch (e) {
-    console.error('Astra AI command builder failed:', e.message);
-    res.status(502).json({ error: 'Astra AI לא הצליח להכין טיוטה. בדקו שמפתח Groq תקין ונסו שוב.' });
+    console.error('IL CITY AI command builder failed:', e.message);
+    res.status(502).json({ error: 'IL CITY AI לא הצליח להכין טיוטה. בדקו שמפתח Groq תקין ונסו שוב.' });
   }
 });
 
