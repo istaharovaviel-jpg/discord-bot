@@ -135,14 +135,6 @@ async function startBot() {
   attachBot(c);
   try {
     console.log('Connecting to Discord...');
-    try {
-      const me = await fetch('https://discord.com/api/v10/users/@me', {
-        headers: { Authorization: `Bot ${state.token}` },
-        signal: AbortSignal.timeout(10000),
-      });
-      console.log('Discord REST check:', me.status);
-      if (!me.ok) console.log('Discord REST body:', (await me.text()).slice(0, 200));
-    } catch (e) { console.log('Discord REST check failed:', e.message); }
     await Promise.race([
       c.login(state.token),
       new Promise((_, reject) => setTimeout(() => reject(new Error('Discord login timed out after 45s')), 45000)),
@@ -530,8 +522,10 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   autoStart();
 });
 
+let lastRetry = 0;
 setInterval(() => {
-  if (state.shouldRun && state.token && !client && !busy) {
+  if (state.shouldRun && state.token && !client && !busy && Date.now() - lastRetry > 10 * 60 * 1000) {
+    lastRetry = Date.now();
     startBot().catch(e => console.error('Retry failed:', e.message));
   }
 }, 60 * 1000);
