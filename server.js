@@ -135,6 +135,14 @@ async function startBot() {
   attachBot(c);
   try {
     console.log('Connecting to Discord...');
+    try {
+      const me = await fetch('https://discord.com/api/v10/users/@me', {
+        headers: { Authorization: `Bot ${state.token}` },
+        signal: AbortSignal.timeout(10000),
+      });
+      console.log('Discord REST check:', me.status);
+      if (!me.ok) console.log('Discord REST body:', (await me.text()).slice(0, 200));
+    } catch (e) { console.log('Discord REST check failed:', e.message); }
     await Promise.race([
       c.login(state.token),
       new Promise((_, reject) => setTimeout(() => reject(new Error('Discord login timed out after 45s')), 45000)),
