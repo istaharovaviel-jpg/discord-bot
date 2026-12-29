@@ -134,8 +134,14 @@ async function startBot() {
   client = c;
   attachBot(c);
   try {
-    await c.login(state.token);
+    console.log('Connecting to Discord...');
+    await Promise.race([
+      c.login(state.token),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Discord login timed out after 45s')), 45000)),
+    ]);
+    console.log('Discord login completed, waiting for ready...');
   } catch (err) {
+    console.error('Discord login failed:', err.message);
     await c.destroy().catch(() => {});
     client = null;
     bot.status = 'offline';
