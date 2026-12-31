@@ -109,6 +109,12 @@ function updateCustomCommands(registered) {
 function attachBot(c) {
   attachLegacyBot(c);
   c.on(Events.ClientReady, () => {
+    // A login that finished after a timeout/destroy can leave the gateway
+    // online with no REST token, so interactions never get a reply.
+    if (!c.token && state.token) {
+      c.token = state.token;
+      c.rest.setToken(state.token);
+    }
     bot.status = 'connecting';
     bot.tag = c.user.tag;
     bot.error = noContent ? 'הפעלו Message Content Intent בפורטל של דיסקורד.' : null;
@@ -137,12 +143,11 @@ async function startBot() {
   lastRetry = Date.now();
   try {
     console.log('Connecting to Discord...');
-    // Patient login: aborting after 45s and retrying every minute keeps a
-    // Discord 429 IP block alive. Give one attempt up to 10 minutes.
-    await Promise.race([
-      c.login(state.token),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Discord login timed out after 10m')), 10 * 60 * 1000)),
-    ]);
+    // Patient login with no abort race: timing out and destroying the
+    // client while login later succeeds leaves a gateway-online bot with
+    // no REST token ("application did not respond"), and fast retries
+    // keep a Discord 429 IP block alive. discord.js retries internally.
+    await c.login(state.token);
     console.log('Discord login completed, waiting for ready...');
   } catch (err) {
     console.error('Discord login failed:', err.message);
