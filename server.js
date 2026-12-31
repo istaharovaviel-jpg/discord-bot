@@ -54,6 +54,7 @@ function saveState() {
 }
 
 let client = null;
+let lastRetry = 0;
 let bot = { status: 'offline', tag: null, error: null };
 let noContent = false;
 let customCommands = new Map();
@@ -133,11 +134,14 @@ async function startBot() {
   });
   client = c;
   attachBot(c);
+  lastRetry = Date.now();
   try {
     console.log('Connecting to Discord...');
+    // Patient login: aborting after 45s and retrying every minute keeps a
+    // Discord 429 IP block alive. Give one attempt up to 10 minutes.
     await Promise.race([
       c.login(state.token),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Discord login timed out after 45s')), 45000)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Discord login timed out after 10m')), 10 * 60 * 1000)),
     ]);
     console.log('Discord login completed, waiting for ready...');
   } catch (err) {
@@ -522,9 +526,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   autoStart();
 });
 
-let lastRetry = 0;
 setInterval(() => {
-  if (state.shouldRun && state.token && !client && !busy && Date.now() - lastRetry > 10 * 60 * 1000) {
+  // Retry at most every 30 minutes so a Discord rate-limit block can lift.
+  if (state.shouldRun && state.token && !client && !busy && Date.now() - lastRetry > 30 * 60 * 1000) {
     lastRetry = Date.now();
     startBot().catch(e => console.error('Retry failed:', e.message));
   }
